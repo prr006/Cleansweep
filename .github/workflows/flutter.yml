@@ -92,13 +92,15 @@ jobs:
           dart format /tmp/dartfmt/lib/core.dart /tmp/dartfmt/lib/main.dart /tmp/dartfmt/lib/safe_operations.dart /tmp/dartfmt/test/database_migration_test.dart /tmp/dartfmt/test/reconciliation_test.dart
           : > /tmp/patch
           for f in "${files[@]}"; do diff -u --label "a/$f" --label "b/$f" "$f" "/tmp/dartfmt/$f" >> /tmp/patch || [ "$?" -eq 1 ]; done
-          encoded=$(gzip -c /tmp/patch | base64 -w0)
+          gzip -c /tmp/patch | base64 -w0 > /tmp/exact-dart-patch.b64
+      - name: Emit exact-SDK formatting patch for retrieval
+        shell: bash
+        run: |
           i=0
           while IFS= read -r chunk; do
             echo "::error title=EXACT_DART_PATCH_${i}::$chunk"
             i=$((i + 1))
-          done < <(printf '%s' "$encoded" | fold -w 120)
-          exit 1 # Temporary bridge: force annotation persistence while extracting the exact-SDK diff.
+          done < <(fold -w 120 /tmp/exact-dart-patch.b64)
 
   windows-build:
     name: Windows desktop build
