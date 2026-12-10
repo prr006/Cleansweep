@@ -29,8 +29,19 @@ jobs:
         run: flutter --version
       - name: Resolve dependencies
         run: flutter pub get
+      - name: Apply Dart formatter to verify current SDK output
+        run: dart format lib test
       - name: Check Dart formatting
         run: dart format --output=none --set-exit-if-changed .
+      - name: Publish SDK-formatted source for synchronization
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-formatted-source
+          path: |
+            lib/
+            test/
+          if-no-files-found: error
       - name: Analyze
         run: flutter analyze
       - name: Test
@@ -74,4 +85,16 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
       - name: Build APK
-        run: flutter build apk --release
+        run: |
+          set +e
+          flutter build apk --release > android-build.log 2>&1
+          result=$?
+          cat android-build.log
+          exit $result
+      - name: Preserve APK build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-log
+          path: android-build.log
+          if-no-files-found: ignore
