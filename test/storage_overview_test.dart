@@ -8,7 +8,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('StorageVolume capacity validation', () {
-    test('calculates used capacity and rounds percentage to nearest integer', () {
+    test('calculates used capacity and rounds percentage to nearest integer',
+        () {
       final volume = StorageVolume.fromCapacity(
         name: 'Synthetic disk',
         identifier: 'synthetic-1',
@@ -50,7 +51,8 @@ void main() {
   });
 
   group('desktop response parsing', () {
-    test('parses multiple Windows volumes without inventing filesystem data', () {
+    test('parses multiple Windows volumes without inventing filesystem data',
+        () {
       final volumes = PlatformStorageInformationSource.parseWindowsJson('''[
         {"name":"System","identifier":"C:","totalBytes":1000,"availableBytes":250,"fileSystem":"NTFS"},
         {"name":"Removable","identifier":"E:","totalBytes":500,"availableBytes":500,"fileSystem":null}
@@ -62,7 +64,9 @@ void main() {
       expect(volumes.last.fileSystem, isNull);
     });
 
-    test('empty and malformed mounted-filesystem responses do not invent volumes', () {
+    test(
+        'empty and malformed mounted-filesystem responses do not invent volumes',
+        () {
       expect(
         PlatformStorageInformationSource.parseDfOutput('', linux: true),
         isEmpty,
@@ -77,7 +81,8 @@ void main() {
     });
 
     test('parses multiple Linux mounts with reported filesystem types', () {
-      const output = '''Filesystem Type 1024-blocks Used Available Use% Mounted on
+      const output =
+          '''Filesystem Type 1024-blocks Used Available Use% Mounted on
 /dev/sda1 ext4 1000 250 750 25% /
 /dev/sdb1 vfat 500 100 400 20% /media/test''';
       final volumes = PlatformStorageInformationSource.parseDfOutput(
@@ -92,7 +97,8 @@ void main() {
     });
 
     test('macOS parser leaves unavailable filesystem type unset', () {
-      const output = '''Filesystem 1024-blocks Used Available Capacity Mounted on
+      const output =
+          '''Filesystem 1024-blocks Used Available Capacity Mounted on
 /dev/disk1 1000 700 300 70% /Volumes/Example''';
       final volume = PlatformStorageInformationSource.parseDfOutput(
         output,
@@ -102,10 +108,12 @@ void main() {
       expect(volume.fileSystem, isNull);
     });
 
-    test('permission and disconnected-system command failures are explicit', () async {
+    test('permission and disconnected-system command failures are explicit',
+        () async {
       final denied = PlatformStorageInformationSource(
         platform: 'linux',
-        runProcess: (_, _) async => ProcessResult(1, 1, '', 'Permission denied'),
+        runProcess: (_, _) async =>
+            ProcessResult(1, 1, '', 'Permission denied'),
       );
       final unavailable = await denied.load();
       expect(unavailable.volumes, isEmpty);
@@ -129,21 +137,22 @@ void main() {
     expect(result.message, contains('unsupported'));
   });
 
-  test('Android adapter uses only the native app-accessible capacity response', () async {
+  test('Android adapter uses only the native app-accessible capacity response',
+      () async {
     const channel = MethodChannel('cleansweep/storage_info');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-          expect(call.method, 'listVolumes');
-          return [
-            {
-              'name': 'App-accessible test storage',
-              'identifier': 'synthetic-mobile-volume',
-              'totalBytes': 100,
-              'availableBytes': 40,
-              'fileSystem': 'Android accessible volume',
-            },
-          ];
-        });
+      expect(call.method, 'listVolumes');
+      return [
+        {
+          'name': 'App-accessible test storage',
+          'identifier': 'synthetic-mobile-volume',
+          'totalBytes': 100,
+          'availableBytes': 40,
+          'fileSystem': 'Android accessible volume',
+        },
+      ];
+    });
     addTearDown(
       () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null),
@@ -157,12 +166,14 @@ void main() {
     expect(result.volumes.single.usagePercent, 60);
   });
 
-  test('mobile platform permission failures return unavailable without throwing', () async {
+  test(
+      'mobile platform permission failures return unavailable without throwing',
+      () async {
     const channel = MethodChannel('cleansweep/storage_info');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (_) async {
-          throw PlatformException(code: 'permission_denied');
-        });
+      throw PlatformException(code: 'permission_denied');
+    });
     addTearDown(
       () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null),

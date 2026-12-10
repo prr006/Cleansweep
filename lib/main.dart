@@ -490,7 +490,9 @@ class _AppState extends State<CleanSweepApp> {
                               ),
                             ),
                             Text(
-                              percent == null ? 'Capacity unavailable' : '$percent% used',
+                              percent == null
+                                  ? 'Capacity unavailable'
+                                  : '$percent% used',
                               style: const TextStyle(color: Colors.white60),
                             ),
                           ],
@@ -536,12 +538,14 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Widget _capacitySummary(String label, int bytes) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11)),
-      Text(formatBytes(bytes), style: const TextStyle(fontWeight: FontWeight.w600)),
-    ],
-  );
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(color: Colors.white54, fontSize: 11)),
+          Text(formatBytes(bytes),
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+        ],
+      );
 
   Widget _welcome() => Center(
         child: ConstrainedBox(

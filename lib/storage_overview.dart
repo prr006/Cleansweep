@@ -24,7 +24,8 @@ class StorageVolume {
 
   bool get capacityAvailable =>
       totalBytes != null && availableBytes != null && totalBytes! > 0;
-  int? get usedBytes => capacityAvailable ? totalBytes! - availableBytes! : null;
+  int? get usedBytes =>
+      capacityAvailable ? totalBytes! - availableBytes! : null;
   int? get usagePercent => capacityAvailable
       ? ((usedBytes! / totalBytes!) * 100).round().clamp(0, 100).toInt()
       : null;
@@ -83,9 +84,9 @@ class PlatformStorageInformationSource implements StorageInformationSource {
     Future<ProcessResult> Function(String, List<String>)? runProcess,
     MethodChannel? channel,
     String? platform,
-  }) : _runProcess = runProcess ?? Process.run,
-       _channel = channel ?? const MethodChannel('cleansweep/storage_info'),
-       _platform = platform ?? Platform.operatingSystem;
+  })  : _runProcess = runProcess ?? Process.run,
+        _channel = channel ?? const MethodChannel('cleansweep/storage_info'),
+        _platform = platform ?? Platform.operatingSystem;
 
   final Future<ProcessResult> Function(String, List<String>) _runProcess;
   final MethodChannel _channel;
@@ -147,7 +148,8 @@ class PlatformStorageInformationSource implements StorageInformationSource {
   }
 
   Future<StorageOverview> _windows() async {
-    const script = r'''$ErrorActionPreference='Stop'; Get-Volume | Where-Object { $_.DriveLetter -or $_.Path } | Select-Object @{n='name';e={if ($_.FileSystemLabel) {$_.FileSystemLabel} elseif ($_.DriveLetter) {"$($_.DriveLetter):"} else {$_.Path}}}, @{n='identifier';e={if ($_.DriveLetter) {"$($_.DriveLetter):"} else {$_.Path}}}, @{n='totalBytes';e={$_.Size}}, @{n='availableBytes';e={$_.SizeRemaining}}, @{n='fileSystem';e={$_.FileSystemType}} | ConvertTo-Json -Compress''';
+    const script =
+        r'''$ErrorActionPreference='Stop'; Get-Volume | Where-Object { $_.DriveLetter -or $_.Path } | Select-Object @{n='name';e={if ($_.FileSystemLabel) {$_.FileSystemLabel} elseif ($_.DriveLetter) {"$($_.DriveLetter):"} else {$_.Path}}}, @{n='identifier';e={if ($_.DriveLetter) {"$($_.DriveLetter):"} else {$_.Path}}}, @{n='totalBytes';e={$_.Size}}, @{n='availableBytes';e={$_.SizeRemaining}}, @{n='fileSystem';e={$_.FileSystemType}} | ConvertTo-Json -Compress''';
     try {
       final result = await _runProcess('powershell.exe', [
         '-NoProfile',
@@ -162,7 +164,8 @@ class PlatformStorageInformationSource implements StorageInformationSource {
       return StorageOverview(
         volumes: volumes,
         platform: 'Windows',
-        message: volumes.isEmpty ? 'No accessible volumes were reported.' : null,
+        message:
+            volumes.isEmpty ? 'No accessible volumes were reported.' : null,
       );
     } on FormatException {
       return _failed('Windows', 'The operating system returned invalid data.');
@@ -185,8 +188,8 @@ class PlatformStorageInformationSource implements StorageInformationSource {
         message: result.exitCode != 0
             ? 'Some mounted filesystems could not be queried: ${_processError(result)}'
             : volumes.isEmpty
-            ? 'No mounted filesystems were reported.'
-            : null,
+                ? 'No mounted filesystems were reported.'
+                : null,
       );
     } on ProcessException catch (e) {
       return _failed(linux ? 'Linux' : 'macOS', e.message);
@@ -229,9 +232,8 @@ class PlatformStorageInformationSource implements StorageInformationSource {
           name: mount,
           identifier: mount,
           totalBytes: totalBlocks == null ? null : totalBlocks * 1024,
-          availableBytes: availableBlocks == null
-              ? null
-              : availableBlocks * 1024,
+          availableBytes:
+              availableBlocks == null ? null : availableBlocks * 1024,
           fileSystem: linux ? _knownString(fields[1]) : null,
         ),
       );
@@ -248,7 +250,9 @@ class PlatformStorageInformationSource implements StorageInformationSource {
 
   static String _processError(ProcessResult result) {
     final stderr = result.stderr.toString().trim();
-    return stderr.isEmpty ? 'system query exited with ${result.exitCode}' : stderr;
+    return stderr.isEmpty
+        ? 'system query exited with ${result.exitCode}'
+        : stderr;
   }
 
   static int? _asInt(Object? value) {
