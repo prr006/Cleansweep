@@ -30,30 +30,8 @@ jobs:
         run: flutter --version
       - name: Resolve dependencies
         run: flutter pub get
-      - name: Apply Dart formatter to verify current SDK output
-        run: dart format lib test
       - name: Check Dart formatting
-        run: dart format --output=none --set-exit-if-changed .
-      - name: Emit formatter patch diagnostic
-        if: always()
-        shell: bash
-        run: |
-          git diff --binary -- lib test > /tmp/dart-format.patch
-          encoded=$(gzip -c /tmp/dart-format.patch | base64 -w0)
-          i=0
-          while IFS= read -r chunk; do
-            echo "::notice title=DART_FORMAT_PATCH_${i}::$chunk"
-            i=$((i + 1))
-          done < <(printf '%s' "$encoded" | fold -w 1000)
-      - name: Publish SDK-formatted source for synchronization
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: sdk-formatted-source
-          path: |
-            lib/
-            test/
-          if-no-files-found: error
+        run: dart format --output=none --set-exit-if-changed lib test
       - name: Analyze
         shell: bash
         run: |
@@ -84,20 +62,52 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
+      - name: Record Windows runner environment (non-secret fields only)
+        shell: pwsh
+        run: |
+          '=== Windows runner diagnostics ==='
+          Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture | Format-List
+          "PowerShell: $($PSVersionTable.PSVersion)"
+          "Process architecture: $env:PROCESSOR_ARCHITECTURE"
+          git --version
+          "GIT_VERSION_EXIT_CODE=$LASTEXITCODE"
+          "Flutter cache path: $env:RUNNER_TEMP\\flutter-cache (cache disabled for this job)"
       - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
+      - name: Install Flutter 3.35.7 (cache disabled for isolation)
+        uses: subosito/flutter-action@v2.21.0
         with:
           channel: stable
           flutter-version: '3.35.7'
-          cache: true
+          cache: false
+      - name: Flutter version
+        run: flutter --version
       - name: Enable Windows desktop
         run: flutter config --enable-windows-desktop
       - name: Generate missing Windows platform runner
-        run: flutter create --platforms=windows .
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'windows/CMakeLists.txt')) {
+            flutter create --platforms=windows .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            Write-Host 'Windows platform runner already exists; generation skipped.'
+          }
       - name: Resolve dependencies
         run: flutter pub get
       - name: Build Windows
         run: flutter build windows --release
+      - name: Collect safe Windows diagnostics on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          '=== Failure diagnostics (credentials intentionally excluded) ==='
+          Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture | Format-List
+          "PowerShell: $($PSVersionTable.PSVersion)"
+          "Process architecture: $env:PROCESSOR_ARCHITECTURE"
+          git --version
+          "GIT_VERSION_EXIT_CODE=$LASTEXITCODE"
+          if (Get-Command flutter -ErrorAction SilentlyContinue) { flutter --version }
+          if (Test-Path 'windows/flutter/ephemeral') { Get-ChildItem 'windows/flutter/ephemeral' -Force | Select-Object Name,Length }
 
   android-build:
     name: Android APK build
