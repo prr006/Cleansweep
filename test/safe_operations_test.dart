@@ -248,6 +248,7 @@ void main() {
       final row = (await operations.quarantineEntries()).single;
       expect(row['state'], 'interrupted');
       expect(await candidate.file.exists(), isFalse);
+      await db.execute('DROP TRIGGER fail_quarantine_commit');
       await operations.reconcileInterrupted();
       expect(
         (await operations.quarantineEntries()).single['state'],

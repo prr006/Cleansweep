@@ -139,7 +139,11 @@ void main() {
           return;
         }
         final result = await Scanner.scan(dir.path);
-        expect(result.files, isEmpty);
+        expect(result.files, hasLength(1));
+        expect(
+          result.files.single.path,
+          isNot(startsWith('${link.path}${Platform.pathSeparator}')),
+        );
         await expectLater(
           Scanner.scan(link.path),
           throwsA(isA<FileSystemException>()),

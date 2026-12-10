@@ -120,7 +120,11 @@ void main() {
           )] =
           'invalid_metadata_or_inaccessible';
       expectations[await record('quarantine_missing')] = 'quarantine_missing';
-      expectations[await record('quarantine_corrupt', storedContent: 'bad')] =
+      expectations[await record(
+            'quarantine_corrupt',
+            storedContent: 'bad',
+            expectedContent: 'expected',
+          )] =
           'quarantine_corrupt';
       final before = (await Directory(
         sandbox.path,
