@@ -95,7 +95,7 @@ jobs:
           encoded=$(gzip -c /tmp/patch | base64 -w0)
           i=0
           while IFS= read -r chunk; do
-            echo "::notice title=EXACT_DART_PATCH_${i}::$chunk"
+            echo "::error title=EXACT_DART_PATCH_${i}::$chunk"
             i=$((i + 1))
           done < <(printf '%s' "$encoded" | fold -w 120)
 
@@ -117,6 +117,12 @@ jobs:
           if (Test-Path $vswhere) { & $vswhere -all -products '*' -format json }
           Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue | Format-List
           Get-ChildItem Env: | Where-Object Name -Match '^(VS|VisualStudio|CMAKE|WindowsSDK)' | Sort-Object Name | Format-Table -AutoSize
+          $vsJson = if (Test-Path $vswhere) { & $vswhere -all -products '*' -format json | ConvertFrom-Json }
+          foreach ($vs in $vsJson) { Write-Output "::error title=VS_INSTALL::$($vs.installationVersion) $($vs.displayName) $($vs.installationPath)" }
+          $cmakeInfo = cmake --version | Select-Object -First 1
+          Write-Output "::error title=WINDOWS_CMAKE_VERSION::$cmakeInfo"
+          $sdk = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue
+          Write-Output "::error title=WINDOWS_SDK_ROOT::$($sdk.KitsRoot10)"
       - uses: actions/checkout@v5
       - name: Install Flutter 3.35.7 (cache disabled for isolation)
         uses: subosito/flutter-action@v2
@@ -159,6 +165,14 @@ jobs:
           Get-Content windows-build-verbose.log
           "WINDOWS_BUILD_EXIT_CODE=$result"
           exit $result
+      - name: Surface CMake command and generator from verbose log
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path windows-build-verbose.log) {
+            $matches = Select-String windows-build-verbose.log -Pattern 'cmake.exe|cmake -|Visual Studio [0-9]+|CMAKE_GENERATOR|CMakeCache.txt' | Select-Object -First 30
+            foreach ($m in $matches) { Write-Output "::error title=WINDOWS_CMAKE_TRACE::$($m.Line)" }
+          }
       - name: Preserve full Windows verbose build log
         if: always()
         uses: actions/upload-artifact@v5
