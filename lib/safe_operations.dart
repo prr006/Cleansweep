@@ -7,16 +7,17 @@ import 'core.dart';
 /// Explicitly invoked, individual-file quarantine. The caller must present a
 /// complete preview and obtain confirmation before calling quarantine().
 class SafeOperations {
-  SafeOperations(this.db, this.root);
+  SafeOperations(this.db, this.root, {String? quarantineDirectory}) : _quarantineDirectoryOverride = quarantineDirectory;
   final Database db;
   final String root;
+  final String? _quarantineDirectoryOverride;
 
   static Future<Database> openDatabase() async {
     final support = await getApplicationSupportDirectory();
     final q = Directory(p.join(support.path, 'quarantine'));
     await q.create(recursive: true);
-    final database = await databaseFactory.openDatabase(p.join(support.path, 'cleansweep.db'), options: OpenDatabaseOptions(version: 2, onCreate: (d, _) async {
-      await d.execute('CREATE TABLE scans(id INTEGER PRIMARY KEY, root TEXT, at TEXT, files INTEGER, bytes INTEGER, errors INTEGER)');
+    final database = await databaseFactory.openDatabase(p.join(support.path, 'cleansweep.db'), options: OpenDatabaseOptions(version: 3, onCreate: (d, _) async {
+      await d.execute('CREATE TABLE scans(id INTEGER PRIMARY KEY, root TEXT, at TEXT, files INTEGER, bytes INTEGER, errors INTEGER, status TEXT NOT NULL DEFAULT 'completed')');
       await d.execute('CREATE TABLE quarantine(id INTEGER PRIMARY KEY AUTOINCREMENT, original TEXT NOT NULL, stored TEXT NOT NULL, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, modified TEXT NOT NULL, created TEXT NOT NULL, state TEXT NOT NULL)');
       await d.execute('CREATE TABLE protected_paths(path TEXT PRIMARY KEY, is_directory INTEGER NOT NULL DEFAULT 0)');
       await d.execute('CREATE TABLE cleanup_history(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, action TEXT, at TEXT, result TEXT)');
@@ -26,11 +27,13 @@ class SafeOperations {
         await d.execute('CREATE TABLE IF NOT EXISTS protected_paths(path TEXT PRIMARY KEY, is_directory INTEGER NOT NULL DEFAULT 0)');
         await d.execute('CREATE TABLE IF NOT EXISTS cleanup_history(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, action TEXT, at TEXT, result TEXT)');
       }
+      if (old < 3) await d.execute("ALTER TABLE scans ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'");
     }));
     return database;
   }
 
   Future<String> _quarantineDirectory() async {
+    if (_quarantineDirectoryOverride != null) return p.normalize(p.absolute(_quarantineDirectoryOverride!));
     final support = await getApplicationSupportDirectory();
     return p.normalize(p.absolute(p.join(support.path, 'quarantine')));
   }
@@ -57,6 +60,16 @@ class SafeOperations {
     await db.insert('protected_paths', {'path': p.normalize(p.absolute(path)), 'is_directory': directory ? 1 : 0}, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  Future<List<Map<String, Object?>>> protectedPaths() => db.query('protected_paths', orderBy: 'path COLLATE NOCASE');
+
+  Future<void> removeProtection(String path) async {
+    await db.delete('protected_paths', where: 'path = ?', whereArgs: [p.normalize(p.absolute(path))]);
+  }
+
+  Future<List<Map<String, Object?>>> quarantineEntries() => db.query('quarantine', orderBy: 'created DESC');
+
+  Future<void> clearScanHistory() async => db.delete('scans');
+
   Future<bool> _isUserProtected(String path) async {
     final normalized = p.normalize(p.absolute(path));
     final rows = await db.query('protected_paths');
@@ -68,7 +81,7 @@ class SafeOperations {
   }
 
   Future<void> _validate(FoundFile item) async {
-    if (item.safety == Safety.red || item.safety == Safety.unknown) throw StateError('Protected or unclassified items cannot be quarantined.');
+    if (item.safety != Safety.green) throw StateError('Only GREEN candidates can be quarantined. YELLOW, RED, and UNKNOWN are excluded.');
     final path = p.normalize(p.absolute(item.path));
     final selectedRoot = p.normalize(p.absolute(root));
     if (!p.isWithin(selectedRoot, path)) throw StateError('Path is outside the selected scan root.');
@@ -94,9 +107,10 @@ class SafeOperations {
       final stat = await source.stat();
       if (stat.size != item.size || stat.modified != item.modified) throw StateError('File changed since scan: ${item.path}');
       final hash = await digest(source);
-      final support = await getApplicationSupportDirectory();
+      final quarantineDir = await _quarantineDirectory();
+      await Directory(quarantineDir).create(recursive: true);
       final id = DateTime.now().microsecondsSinceEpoch.toString() + '-$completed';
-      final destination = p.join(support.path, 'quarantine', id);
+      final destination = p.join(quarantineDir, id);
       final record = await db.insert('quarantine', {'original': item.path, 'stored': destination, 'bytes': stat.size, 'sha256': hash, 'modified': stat.modified.toIso8601String(), 'created': DateTime.now().toIso8601String(), 'state': 'moving'});
       try {
         await _copyExclusive(source, File(destination));

@@ -1,21 +1,23 @@
 # CleanSweep
 
-CleanSweep is a local-first Flutter storage analyzer. This repository retains its original dark Material 3 interface and adds bounded-memory streaming SHA-256, a safer user-selected-folder scanner, conservative classifications, duplicate verification, SQLite scan summaries, and a low-level explicitly confirmed file quarantine/restore service.
+CleanSweep is a local-first Flutter storage analyzer. This branch preserves the existing dark Material 3 UI and provides user-selected folder scanning, conservative classification, streaming SHA-256 duplicate verification, local SQLite scan history, manual protected path rules, and explicit quarantine/restore for individually selected GREEN files.
 
 ## Safety behavior
 
-- Scans only a user-selected directory; there is no claim of unrestricted or whole-device access.
-- Does not follow links while recursively traversing. An inaccessible entry is recorded as a scan issue rather than silently counted as a clean scan.
-- GREEN is a heuristic candidate only: a `.tmp`, `.temp`, or `.dmp` file in a recognized cache/temp subtree. It is not an automatic delete instruction.
-- YELLOW is document/academic-like and review-only. RED is a path-keyword or known development-data protection heuristic. UNKNOWN is excluded.
-- Filename/path heuristics cannot reliably identify sensitive files. Use the `SafeOperations.protectPath` API for manually persisted path protections; the current interface does not yet expose manual protection management.
-- Duplicate detection groups equal sizes and verifies content with streaming SHA-256. It does not delete anything.
-- File removal is not wired into the UI. The low-level `SafeOperations` API supports explicitly confirmed individual-file quarantine and integrity-checked, conflict-safe restore, but is not exposed as a user cleanup workflow. Automatic crash/interruption reconciliation and OS Trash/Recycle Bin integration are not implemented; interrupted records need manual recovery and must not be treated as completed. Do not call the API without presenting a full preview and obtaining explicit consent.
-- No browser, game launcher, OS trash, drive-volume, MediaStore, OCR, or platform-wide cache operations are implemented. Browser and gaming views explicitly state this limitation. Android/iOS access remains bounded by the user folder picker and OS permission grants.
+- Scans only a user-selected directory. No claim of unrestricted or whole-device access.
+- Recursive scanning does not follow symbolic links, checks cancellation, and records inaccessible-entry issues. Windows junction/reparse-point behavior is subject to Dart/platform filesystem APIs and has not been tested here.
+- GREEN is a **heuristic candidate**, not proof that contents are disposable: currently a `.tmp`, `.temp`, or `.dmp` file under a recognized cache/temp subtree. It is never automatically selected. The user sees each path, size, category, reason and a confirmation preview before quarantine.
+- YELLOW document/academic-like files are review-only; RED path-keyword and known development-data rules are excluded; UNKNOWN is excluded. These filename/path heuristics can miss sensitive material and cannot replace human review.
+- Manual file and directory rules are stored locally in SQLite and excluded from Smart Cleanup. Removing a manual rule does not override an automatic RED classification.
+- Quarantine accepts only GREEN regular files, never directories. It revalidates path, file type, size and modification time, hashes the source and copied file, and refuses restore conflicts/overwrites. Quarantine is reversible only while its stored copy remains intact.
+- No permanent deletion is exposed in the UI. A low-level service method for permanent removal is not connected to user controls.
+- Interrupted records are displayed for review but automatic crash reconciliation is not implemented. OS Trash/Recycle Bin integration is not implemented.
+- Browser, game launcher, storage capacity/volume reporting, native MediaStore/Files provider integration, OCR, full category/age/extension analysis and broader platform cache operations are not implemented. Browser/gaming screens state this limitation.
+- Desktop uses SQLite FFI; mobile uses the `sqflite` platform driver. File picker access is limited to OS-granted/user-selected locations. Mobile picker behavior may not return ordinary filesystem paths for every provider.
 
 ## Development
 
-Requires Flutter 3.27+ and its bundled compatible Dart SDK (the UI uses recent Material APIs), plus platform build toolchains.
+Requires Flutter 3.27+ and its compatible bundled Dart SDK, plus platform build toolchains.
 
 ```sh
 flutter pub get
@@ -24,7 +26,7 @@ flutter test
 flutter run -d <device>
 ```
 
-Build targets when their toolchains are installed:
+Build targets when toolchains are installed:
 
 ```sh
 flutter build windows
@@ -35,8 +37,8 @@ flutter build appbundle
 flutter build ios
 ```
 
-iOS builds require macOS and Xcode. Windows desktop builds require Visual Studio C++ tools; Linux requires Flutter's Linux desktop dependencies; Android requires Android SDK/NDK setup. Desktop SQLite uses `sqflite_common_ffi`; mobile SQLite uses `sqflite`.
+iOS builds require macOS and Xcode. Windows desktop builds require Visual Studio C++ tools; Linux requires Flutter Linux desktop dependencies; Android requires Android SDK/NDK setup.
 
-## Local data
+## Data and tests
 
-SQLite scan summaries, protected-path rules, quarantine state, and operation records are stored in the application's support directory. No file contents are stored and no network or telemetry service is configured. The app is offline-capable.
+Local SQLite stores scan summaries, manual protected paths, quarantine metadata and operation state; file contents are never stored in SQLite. No telemetry, account, external AI, or cloud upload is configured. Automated tests use temporary sandbox directories and synthetic data. The current development environment does not have Flutter installed, so tests/builds must be run in a Flutter-equipped environment before release.
