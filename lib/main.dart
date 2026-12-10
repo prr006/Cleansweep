@@ -159,93 +159,95 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Widget _sidebar() => Container(
-    width: 246,
-    color: const Color(0xff101719),
-    padding: const EdgeInsets.fromLTRB(14, 22, 12, 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(12, 2, 0, 26),
-          child: Row(
-            children: [
-              Icon(Icons.auto_awesome, color: Color(0xff73e0bd)),
-              SizedBox(width: 10),
-              Text(
-                'CleanSweep',
-                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+        width: 246,
+        color: const Color(0xff101719),
+        padding: const EdgeInsets.fromLTRB(14, 22, 12, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 2, 0, 26),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome, color: Color(0xff73e0bd)),
+                  SizedBox(width: 10),
+                  Text(
+                    'CleanSweep',
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+                  ),
+                ],
               ),
+            ),
+            ...List.generate(
+              names.length,
+              (i) => Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: ListTile(
+                  dense: true,
+                  selected: page == i,
+                  selectedTileColor: const Color(0xff20332f),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  leading: Icon(icons[i], size: 20),
+                  title: Text(names[i], style: const TextStyle(fontSize: 13)),
+                  onTap: () => setState(() => page = i),
+                ),
+              ),
+            ),
+            const Spacer(),
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'LOCAL FIRST  ·  ALWAYS YOUR CHOICE',
+                style: TextStyle(
+                  fontSize: 9,
+                  letterSpacing: 1,
+                  color: Colors.white54,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+  Widget _mobile() => Column(
+        children: [
+          Expanded(child: _content()),
+          NavigationBar(
+            selectedIndex: page == 7
+                ? 3
+                : page == 10
+                    ? 4
+                    : page < 3
+                        ? page
+                        : 0,
+            onDestinationSelected: (v) => setState(
+              () => page = switch (v) {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 7,
+                _ => 10,
+              },
+            ),
+            destinations: const [
+              NavigationDestination(
+                  icon: Icon(Icons.home_outlined), label: 'Home'),
+              NavigationDestination(icon: Icon(Icons.search), label: 'Analyze'),
+              NavigationDestination(
+                icon: Icon(Icons.cleaning_services),
+                label: 'Cleanup',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.shield_outlined),
+                label: 'Protected',
+              ),
+              NavigationDestination(
+                  icon: Icon(Icons.settings), label: 'Settings'),
             ],
           ),
-        ),
-        ...List.generate(
-          names.length,
-          (i) => Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: ListTile(
-              dense: true,
-              selected: page == i,
-              selectedTileColor: const Color(0xff20332f),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              leading: Icon(icons[i], size: 20),
-              title: Text(names[i], style: const TextStyle(fontSize: 13)),
-              onTap: () => setState(() => page = i),
-            ),
-          ),
-        ),
-        const Spacer(),
-        const Padding(
-          padding: EdgeInsets.all(12),
-          child: Text(
-            'LOCAL FIRST  ·  ALWAYS YOUR CHOICE',
-            style: TextStyle(
-              fontSize: 9,
-              letterSpacing: 1,
-              color: Colors.white54,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-  Widget _mobile() => Column(
-    children: [
-      Expanded(child: _content()),
-      NavigationBar(
-        selectedIndex: page == 7
-            ? 3
-            : page == 10
-            ? 4
-            : page < 3
-            ? page
-            : 0,
-        onDestinationSelected: (v) => setState(
-          () => page = switch (v) {
-            0 => 0,
-            1 => 1,
-            2 => 2,
-            3 => 7,
-            _ => 10,
-          },
-        ),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.search), label: 'Analyze'),
-          NavigationDestination(
-            icon: Icon(Icons.cleaning_services),
-            label: 'Cleanup',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.shield_outlined),
-            label: 'Protected',
-          ),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
         ],
-      ),
-    ],
-  );
+      );
   Widget _content() {
     final title = names[page];
     return Padding(
@@ -363,51 +365,51 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Widget _welcome() => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 680),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              color: const Color(0xff19302a),
-              borderRadius: BorderRadius.circular(24),
-            ),
-            child: const Icon(
-              Icons.shield_moon_outlined,
-              size: 48,
-              color: Color(0xff73e0bd),
-            ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: const Color(0xff19302a),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: const Icon(
+                  Icons.shield_moon_outlined,
+                  size: 48,
+                  color: Color(0xff73e0bd),
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'A clearer picture of your storage',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 25, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Pick a folder and CleanSweep will scan its files on this device. Nothing is uploaded or removed. Access depends on the folder and platform permissions.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60, height: 1.6),
+              ),
+              const SizedBox(height: 22),
+              FilledButton.icon(
+                onPressed: busy ? null : runScan,
+                icon: const Icon(Icons.folder_open),
+                label: const Text('Choose folder to scan'),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'No automatic cleanup · No cloud upload · No filesystem-wide access claim',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11, color: Colors.white38),
+              ),
+            ],
           ),
-          const SizedBox(height: 20),
-          const Text(
-            'A clearer picture of your storage',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 25, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Pick a folder and CleanSweep will scan its files on this device. Nothing is uploaded or removed. Access depends on the folder and platform permissions.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white60, height: 1.6),
-          ),
-          const SizedBox(height: 22),
-          FilledButton.icon(
-            onPressed: busy ? null : runScan,
-            icon: const Icon(Icons.folder_open),
-            label: const Text('Choose folder to scan'),
-          ),
-          const SizedBox(height: 18),
-          const Text(
-            'No automatic cleanup · No cloud upload · No filesystem-wide access claim',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: Colors.white38),
-          ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
   Widget _summary() {
     final r = scan!;
     final cat = <String, int>{};
@@ -467,89 +469,90 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Widget _target() => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(18),
-      child: Row(
-        children: [
-          const Icon(Icons.track_changes, color: Color(0xff73e0bd)),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Review candidates',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Row(
+            children: [
+              const Icon(Icons.track_changes, color: Color(0xff73e0bd)),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Review candidates',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      'Estimate of GREEN candidates only; any quarantine requires individual selection and explicit preview confirmation.',
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                  ],
                 ),
-                Text(
-                  'Estimate of GREEN candidates only; any quarantine requires individual selection and explicit preview confirmation.',
-                  style: TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              Text(
+                formatBytes(
+                  scan!.files
+                      .where(
+                        (f) =>
+                            f.safety == Safety.green &&
+                            !_manuallyProtected(f.path),
+                      )
+                      .fold<int>(0, (a, f) => a + f.size),
                 ),
-              ],
-            ),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ],
           ),
-          Text(
-            formatBytes(
-              scan!.files
-                  .where(
-                    (f) =>
-                        f.safety == Safety.green && !_manuallyProtected(f.path),
-                  )
-                  .fold<int>(0, (a, f) => a + f.size),
-            ),
-            style: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
   Widget _fileTile(FoundFile f) => Card(
-    margin: const EdgeInsets.only(bottom: 7),
-    child: ListTile(
-      leading: _safetyIcon(f.safety),
-      title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        '${f.category} · ${f.modified.toLocal().toString().split('.').first}\n${f.reason}',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 11, color: Colors.white60),
-      ),
-      isThreeLine: true,
-      trailing: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            formatBytes(f.size),
-            style: const TextStyle(fontWeight: FontWeight.w600),
+        margin: const EdgeInsets.only(bottom: 7),
+        child: ListTile(
+          leading: _safetyIcon(f.safety),
+          title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            '${f.category} · ${f.modified.toLocal().toString().split('.').first}\n${f.reason}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, color: Colors.white60),
           ),
-          if (f.safety == Safety.green)
-            const Text(
-              'REVIEW',
-              style: TextStyle(fontSize: 9, color: Color(0xff73e0bd)),
-            ),
-        ],
-      ),
-      onTap: () => _details(f),
-    ),
-  );
+          isThreeLine: true,
+          trailing: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                formatBytes(f.size),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              if (f.safety == Safety.green)
+                const Text(
+                  'REVIEW',
+                  style: TextStyle(fontSize: 9, color: Color(0xff73e0bd)),
+                ),
+            ],
+          ),
+          onTap: () => _details(f),
+        ),
+      );
   Widget _safetyIcon(Safety s) {
     final c = s == Safety.red
         ? Colors.redAccent
         : s == Safety.yellow
-        ? Colors.amber
-        : s == Safety.green
-        ? const Color(0xff73e0bd)
-        : Colors.white38;
+            ? Colors.amber
+            : s == Safety.green
+                ? const Color(0xff73e0bd)
+                : Colors.white38;
     return CircleAvatar(
       backgroundColor: c.withValues(alpha: .15),
       child: Icon(
         s == Safety.red
             ? Icons.lock
             : s == Safety.yellow
-            ? Icons.visibility_outlined
-            : s == Safety.green
-            ? Icons.delete_outline
-            : Icons.help_outline,
+                ? Icons.visibility_outlined
+                : s == Safety.green
+                    ? Icons.delete_outline
+                    : Icons.help_outline,
         color: c,
         size: 20,
       ),
@@ -557,50 +560,50 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   void _details(FoundFile f) => showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    builder: (c) => Padding(
-      padding: const EdgeInsets.all(24),
-      child: SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              f.name,
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+        context: context,
+        isScrollControlled: true,
+        builder: (c) => Padding(
+          padding: const EdgeInsets.all(24),
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  f.name,
+                  style: const TextStyle(
+                      fontSize: 19, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                Text(f.path, style: const TextStyle(color: Colors.white60)),
+                const SizedBox(height: 10),
+                Text(
+                  '${formatBytes(f.size)} · ${f.category} · ${f.safety.name.toUpperCase()}',
+                ),
+                const SizedBox(height: 10),
+                Text(f.reason),
+                const SizedBox(height: 20),
+                const Text(
+                  'This view is informational. Smart Cleanup can only quarantine selected GREEN candidates after a separate preview and explicit confirmation; permanent deletion is unavailable.',
+                  style: TextStyle(color: Colors.white60),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () => Navigator.pop(c),
+                  child: const Text('Got it'),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            Text(f.path, style: const TextStyle(color: Colors.white60)),
-            const SizedBox(height: 10),
-            Text(
-              '${formatBytes(f.size)} · ${f.category} · ${f.safety.name.toUpperCase()}',
-            ),
-            const SizedBox(height: 10),
-            Text(f.reason),
-            const SizedBox(height: 20),
-            const Text(
-              'This view is informational. Smart Cleanup can only quarantine selected GREEN candidates after a separate preview and explicit confirmation; permanent deletion is unavailable.',
-              style: TextStyle(color: Colors.white60),
-            ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Got it'),
-            ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
   Widget _smartCleanup() {
     final green = scan!.files
         .where((f) => f.safety == Safety.green && !_manuallyProtected(f.path))
         .toList();
     final yellow = scan!.files.where((f) => f.safety == Safety.yellow).toList();
-    final selected = green
-        .where((f) => selectedCleanupPaths.contains(f.path))
-        .toList();
+    final selected =
+        green.where((f) => selectedCleanupPaths.contains(f.path)).toList();
     final estimate = selected.fold<int>(0, (a, f) => a + f.size);
     return Column(
       children: [
@@ -613,9 +616,8 @@ class _AppState extends State<CleanSweepApp> {
               ),
             ),
             FilledButton.icon(
-              onPressed: selected.isEmpty
-                  ? null
-                  : () => _confirmCleanup(selected),
+              onPressed:
+                  selected.isEmpty ? null : () => _confirmCleanup(selected),
               icon: const Icon(Icons.preview),
               label: Text(
                 'Review ${selected.length} · ${formatBytes(estimate)}',
@@ -753,9 +755,8 @@ class _AppState extends State<CleanSweepApp> {
                 width: 500,
                 height: 300,
                 child: ListView(
-                  children: failures
-                      .map((e) => ListTile(title: Text(e)))
-                      .toList(),
+                  children:
+                      failures.map((e) => ListTile(title: Text(e))).toList(),
                 ),
               ),
               actions: [
@@ -777,123 +778,123 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Widget _protected() => FutureBuilder<List<Map<String, Object?>>>(
-    future: _loadProtected(),
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done)
-        return const Center(child: CircularProgressIndicator());
-      if (snapshot.hasError)
-        return _info(
-          'Protected Documents',
-          'Could not load protection rules: ${snapshot.error}',
-        );
-      final entries = snapshot.data ?? [];
-      return Column(
-        children: [
-          Row(
+        future: _loadProtected(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done)
+            return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError)
+            return _info(
+              'Protected Documents',
+              'Could not load protection rules: ${snapshot.error}',
+            );
+          final entries = snapshot.data ?? [];
+          return Column(
             children: [
-              const Expanded(
-                child: Text(
-                  'Manual path rules are stored locally and always take precedence over cleanup. Automatic RED classifications remain protected even if a rule is removed.',
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: _addProtectedFile,
-                icon: const Icon(Icons.insert_drive_file),
-                label: const Text('Protect file'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: _addProtectedFolder,
-                icon: const Icon(Icons.folder),
-                label: const Text('Protect folder'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'MANUAL PROTECTION RULES',
-              style: TextStyle(
-                color: Color(0xff73e0bd),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              children: [
-                if (entries.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('No manually protected paths yet.'),
-                  ),
-                for (final row in entries)
-                  Card(
-                    child: ListTile(
-                      leading: Icon(
-                        row['is_directory'] == 1
-                            ? Icons.folder
-                            : Icons.insert_drive_file,
-                        color: const Color(0xff73e0bd),
-                      ),
-                      title: Text(
-                        row['path'] as String,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        row['is_directory'] == 1
-                            ? 'Manual rule · directory and descendants'
-                            : 'Manual rule · individual file',
-                      ),
-                      trailing: IconButton(
-                        tooltip: 'Remove manual rule',
-                        icon: const Icon(Icons.remove_circle_outline),
-                        onPressed: () =>
-                            _removeProtection(row['path'] as String),
-                      ),
-                    ),
-                  ),
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(8, 18, 8, 6),
-                  child: Text(
-                    'AUTOMATIC RED CLASSIFICATIONS',
-                    style: TextStyle(
-                      color: Colors.redAccent,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                if (scan == null)
-                  const Padding(
-                    padding: EdgeInsets.all(8),
+              Row(
+                children: [
+                  const Expanded(
                     child: Text(
-                      'Scan a chosen folder to see items automatically classified RED.',
+                      'Manual path rules are stored locally and always take precedence over cleanup. Automatic RED classifications remain protected even if a rule is removed.',
                     ),
                   ),
-                if (scan != null)
-                  for (final f in scan!.files.where(
-                    (f) => f.safety == Safety.red,
-                  ))
-                    Card(
-                      child: ListTile(
-                        leading: _safetyIcon(Safety.red),
-                        title: Text(f.name),
-                        subtitle: Text(
-                          '${f.path}\n${f.reason}',
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
+                  OutlinedButton.icon(
+                    onPressed: _addProtectedFile,
+                    icon: const Icon(Icons.insert_drive_file),
+                    label: const Text('Protect file'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: _addProtectedFolder,
+                    icon: const Icon(Icons.folder),
+                    label: const Text('Protect folder'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'MANUAL PROTECTION RULES',
+                  style: TextStyle(
+                    color: Color(0xff73e0bd),
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  children: [
+                    if (entries.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('No manually protected paths yet.'),
+                      ),
+                    for (final row in entries)
+                      Card(
+                        child: ListTile(
+                          leading: Icon(
+                            row['is_directory'] == 1
+                                ? Icons.folder
+                                : Icons.insert_drive_file,
+                            color: const Color(0xff73e0bd),
+                          ),
+                          title: Text(
+                            row['path'] as String,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            row['is_directory'] == 1
+                                ? 'Manual rule · directory and descendants'
+                                : 'Manual rule · individual file',
+                          ),
+                          trailing: IconButton(
+                            tooltip: 'Remove manual rule',
+                            icon: const Icon(Icons.remove_circle_outline),
+                            onPressed: () =>
+                                _removeProtection(row['path'] as String),
+                          ),
+                        ),
+                      ),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(8, 18, 8, 6),
+                      child: Text(
+                        'AUTOMATIC RED CLASSIFICATIONS',
+                        style: TextStyle(
+                          color: Colors.redAccent,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
                     ),
-              ],
-            ),
-          ),
-        ],
+                    if (scan == null)
+                      const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: Text(
+                          'Scan a chosen folder to see items automatically classified RED.',
+                        ),
+                      ),
+                    if (scan != null)
+                      for (final f in scan!.files.where(
+                        (f) => f.safety == Safety.red,
+                      ))
+                        Card(
+                          child: ListTile(
+                            leading: _safetyIcon(Safety.red),
+                            title: Text(f.name),
+                            subtitle: Text(
+                              '${f.path}\n${f.reason}',
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       );
-    },
-  );
   Future<List<Map<String, Object?>>> _fetchProtectedRules() async {
     final db = await SafeOperations.openDatabase();
     try {
@@ -987,94 +988,96 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Widget _quarantine() => FutureBuilder<List<Map<String, Object?>>>(
-    future: _loadQuarantine(),
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done)
-        return const Center(child: CircularProgressIndicator());
-      if (snapshot.hasError)
-        return _info(
-          'Quarantine',
-          'Could not load local records: ${snapshot.error}',
-        );
-      final entries = snapshot.data ?? [];
-      if (entries.isEmpty)
-        return _info(
-          'Quarantine',
-          'Quarantine is empty. Only explicitly confirmed GREEN individual files can be moved here.',
-        );
-      return ListView(
-        children: [
-          const Padding(
-            padding: EdgeInsets.all(8),
-            child: Text(
-              'Files remain on this device in CleanSweep-managed quarantine. Integrity is verified during restore. Interrupted items are shown and need attention.',
-            ),
-          ),
-          for (final row in entries)
-            Card(
-              child: ListTile(
-                leading: Icon(
-                  row['state'] == 'quarantined'
-                      ? Icons.inventory_2
-                      : Icons.warning_amber_rounded,
-                  color: row['state'] == 'quarantined'
-                      ? const Color(0xff73e0bd)
-                      : Colors.amber,
+        future: _loadQuarantine(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done)
+            return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError)
+            return _info(
+              'Quarantine',
+              'Could not load local records: ${snapshot.error}',
+            );
+          final entries = snapshot.data ?? [];
+          if (entries.isEmpty)
+            return _info(
+              'Quarantine',
+              'Quarantine is empty. Only explicitly confirmed GREEN individual files can be moved here.',
+            );
+          return ListView(
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(8),
+                child: Text(
+                  'Files remain on this device in CleanSweep-managed quarantine. Integrity is verified during restore. Interrupted items are shown and need attention.',
                 ),
-                title: Text(p.basename(row['original'] as String)),
-                subtitle: Text(
-                  '${row['original']}\n${formatBytes((row['bytes'] as num).toInt())} · ${row['state']} · ${row['created']}\n${_recoveryMessage(row['state'])}',
-                ),
-                isThreeLine: true,
-                trailing: row['state'] == 'quarantined'
-                    ? FilledButton(
-                        onPressed: () => _restore(row),
-                        child: const Text('Restore'),
-                      )
-                    : const Text('Review needed'),
               ),
-            ),
-        ],
+              for (final row in entries)
+                Card(
+                  child: ListTile(
+                    leading: Icon(
+                      row['state'] == 'quarantined'
+                          ? Icons.inventory_2
+                          : Icons.warning_amber_rounded,
+                      color: row['state'] == 'quarantined'
+                          ? const Color(0xff73e0bd)
+                          : Colors.amber,
+                    ),
+                    title: Text(p.basename(row['original'] as String)),
+                    subtitle: Text(
+                      '${row['original']}\n${formatBytes((row['bytes'] as num).toInt())} · ${row['state']} · ${row['created']}\n${_recoveryMessage(row['state'])}',
+                    ),
+                    isThreeLine: true,
+                    trailing: row['state'] == 'quarantined'
+                        ? FilledButton(
+                            onPressed: () => _restore(row),
+                            child: const Text('Restore'),
+                          )
+                        : const Text('Review needed'),
+                  ),
+                ),
+            ],
+          );
+        },
       );
-    },
-  );
   String _recoveryMessage(Object? value) => switch (value) {
-    'quarantined' =>
-      'Verified quarantine copy; Restore is available after confirmation.',
-    'interrupted_duplicate' =>
-      'Both original and quarantine copies match. Neither was removed; compare manually.',
-    'source_changed_copy_verified' =>
-      'Quarantine copy matches the saved hash, but the original changed. Keep both and review.',
-    'failed_source_preserved' =>
-      'Original still matches; quarantine copy is absent. No file was moved.',
-    'interrupted_copy_corrupt' =>
-      'A copy is corrupt or incomplete. Preserve all available files; do not retry automatically.',
-    'restore_duplicate' =>
-      'Both restore and quarantine copies match. Neither was removed; review manually.',
-    'restore_target_unverified_source_safe' =>
-      'Quarantine copy is valid, but the existing restore destination differs. It was not overwritten.',
-    'restore_copy_corrupt' =>
-      'Restore copy failed verification; quarantine copy and destination were preserved for review.',
-    'recovery_required' =>
-      'State is ambiguous or both copies are unavailable. Manual recovery is required.',
-    'invalid_metadata_or_inaccessible' =>
-      'Metadata is invalid or a path is inaccessible. No file operation was performed.',
-    'quarantine_missing' =>
-      'Quarantine copy is missing. Check the original path and backups; no recovery is claimed.',
-    'quarantine_corrupt' =>
-      'Quarantine content failed integrity verification. Do not restore or remove it.',
-    'quarantine_missing_source_available' =>
-      'Quarantine copy is missing, but original content verifies. Keep the original.',
-    'restored' => 'Restore completed and the original content verifies.',
-    'removed' => 'Quarantine copy was explicitly removed.',
-    'interrupted' =>
-      'Operation was interrupted; reconciliation will inspect both locations.',
-    'moving' => 'Quarantine operation had not reached a recorded final state.',
-    'restoring' => 'Restore operation had not reached a recorded final state.',
-    'restore_interrupted' =>
-      'Restore was interrupted; reconciliation will inspect both locations.',
-    _ => 'Unrecognized state. Preserve files and request manual review.',
-  };
+        'quarantined' =>
+          'Verified quarantine copy; Restore is available after confirmation.',
+        'interrupted_duplicate' =>
+          'Both original and quarantine copies match. Neither was removed; compare manually.',
+        'source_changed_copy_verified' =>
+          'Quarantine copy matches the saved hash, but the original changed. Keep both and review.',
+        'failed_source_preserved' =>
+          'Original still matches; quarantine copy is absent. No file was moved.',
+        'interrupted_copy_corrupt' =>
+          'A copy is corrupt or incomplete. Preserve all available files; do not retry automatically.',
+        'restore_duplicate' =>
+          'Both restore and quarantine copies match. Neither was removed; review manually.',
+        'restore_target_unverified_source_safe' =>
+          'Quarantine copy is valid, but the existing restore destination differs. It was not overwritten.',
+        'restore_copy_corrupt' =>
+          'Restore copy failed verification; quarantine copy and destination were preserved for review.',
+        'recovery_required' =>
+          'State is ambiguous or both copies are unavailable. Manual recovery is required.',
+        'invalid_metadata_or_inaccessible' =>
+          'Metadata is invalid or a path is inaccessible. No file operation was performed.',
+        'quarantine_missing' =>
+          'Quarantine copy is missing. Check the original path and backups; no recovery is claimed.',
+        'quarantine_corrupt' =>
+          'Quarantine content failed integrity verification. Do not restore or remove it.',
+        'quarantine_missing_source_available' =>
+          'Quarantine copy is missing, but original content verifies. Keep the original.',
+        'restored' => 'Restore completed and the original content verifies.',
+        'removed' => 'Quarantine copy was explicitly removed.',
+        'interrupted' =>
+          'Operation was interrupted; reconciliation will inspect both locations.',
+        'moving' =>
+          'Quarantine operation had not reached a recorded final state.',
+        'restoring' =>
+          'Restore operation had not reached a recorded final state.',
+        'restore_interrupted' =>
+          'Restore was interrupted; reconciliation will inspect both locations.',
+        _ => 'Unrecognized state. Preserve files and request manual review.',
+      };
 
   Future<List<Map<String, Object?>>> _loadQuarantine() async {
     final db = await SafeOperations.openDatabase();
@@ -1139,45 +1142,45 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Widget _settings() => _info(
-    'Privacy & settings',
-    'All scanning runs locally. Scan summaries are stored in a local SQLite database when the platform driver is available. Scan only folders you choose; system permissions determine access. No telemetry or cloud synchronization is configured.',
-  );
+        'Privacy & settings',
+        'All scanning runs locally. Scan summaries are stored in a local SQLite database when the platform driver is available. Scan only folders you choose; system permissions determine access. No telemetry or cloud synchronization is configured.',
+      );
   Widget _info(String title, String text) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 600),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                title == 'Protected Documents'
-                    ? Icons.shield_outlined
-                    : Icons.info_outline,
-                color: const Color(0xff73e0bd),
-                size: 32,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    title == 'Protected Documents'
+                        ? Icons.shield_outlined
+                        : Icons.info_outline,
+                    color: const Color(0xff73e0bd),
+                    size: 32,
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    text,
+                    style: const TextStyle(height: 1.6, color: Colors.white70),
+                  ),
+                ],
               ),
-              const SizedBox(height: 18),
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                text,
-                style: const TextStyle(height: 1.6, color: Colors.white70),
-              ),
-            ],
+            ),
           ),
         ),
-      ),
-    ),
-  );
+      );
   Widget _duplicates() {
     final candidates = duplicateGroups.expand((g) => g).toList();
     return Column(
@@ -1235,63 +1238,64 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Widget _history() => FutureBuilder<List<Map<String, Object?>>>(
-    future: _loadHistory(),
-    builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done)
-        return const Center(child: CircularProgressIndicator());
-      if (snapshot.hasError)
-        return _info(
-          'Scan history',
-          'Local SQLite history is unavailable: ${snapshot.error}',
-        );
-      final rows = snapshot.data ?? [];
-      return Column(
-        children: [
-          Row(
+        future: _loadHistory(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done)
+            return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError)
+            return _info(
+              'Scan history',
+              'Local SQLite history is unavailable: ${snapshot.error}',
+            );
+          final rows = snapshot.data ?? [];
+          return Column(
             children: [
-              const Expanded(
-                child: Text(
-                  'Local scan summaries · scanned files are never modified by clearing history',
-                ),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Local scan summaries · scanned files are never modified by clearing history',
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: rows.isEmpty ? null : _clearScanHistory,
+                    icon: const Icon(Icons.delete_sweep),
+                    label: const Text('Clear history'),
+                  ),
+                ],
               ),
-              TextButton.icon(
-                onPressed: rows.isEmpty ? null : _clearScanHistory,
-                icon: const Icon(Icons.delete_sweep),
-                label: const Text('Clear history'),
+              Expanded(
+                child: rows.isEmpty
+                    ? const Center(
+                        child: Text('No scans have been recorded yet.'))
+                    : ListView(
+                        children: [
+                          for (final row in rows)
+                            Card(
+                              child: ListTile(
+                                leading: Icon(
+                                  row['status'] == 'cancelled'
+                                      ? Icons.pause_circle_outline
+                                      : Icons.history,
+                                ),
+                                title: Text(
+                                  row['root'] as String? ?? 'Unknown location',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  '${row['at']} · ${row['files']} files · ${formatBytes((row['bytes'] as num?)?.toInt() ?? 0)} · ${row['errors']} inaccessible · ${row['status']}',
+                                ),
+                                isThreeLine: true,
+                              ),
+                            ),
+                        ],
+                      ),
               ),
             ],
-          ),
-          Expanded(
-            child: rows.isEmpty
-                ? const Center(child: Text('No scans have been recorded yet.'))
-                : ListView(
-                    children: [
-                      for (final row in rows)
-                        Card(
-                          child: ListTile(
-                            leading: Icon(
-                              row['status'] == 'cancelled'
-                                  ? Icons.pause_circle_outline
-                                  : Icons.history,
-                            ),
-                            title: Text(
-                              row['root'] as String? ?? 'Unknown location',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              '${row['at']} · ${row['files']} files · ${formatBytes((row['bytes'] as num?)?.toInt() ?? 0)} · ${row['errors']} inaccessible · ${row['status']}',
-                            ),
-                            isThreeLine: true,
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
-        ],
+          );
+        },
       );
-    },
-  );
   Future<List<Map<String, Object?>>> _loadHistory() async {
     final db = await SafeOperations.openDatabase();
     try {

@@ -99,7 +99,8 @@ void main() {
       expect(
         (await v2.rawQuery(
           "SELECT name FROM sqlite_master WHERE name='protected_paths'",
-        )).length,
+        ))
+            .length,
         1,
       );
     } finally {
@@ -153,7 +154,8 @@ void main() {
             'scans',
             where: 'root = ?',
             whereArgs: ['/synthetic/new'],
-          )).single['status'],
+          ))
+              .single['status'],
           'cancelled',
         );
       } finally {

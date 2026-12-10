@@ -13,11 +13,10 @@ class SafeOperations {
     String? quarantineDirectory,
     String Function(int index)? quarantineIdGenerator,
     Future<void> Function(File source)? afterCopyForTesting,
-  }) : _quarantineDirectoryOverride = quarantineDirectory,
-       _quarantineIdGenerator =
-           quarantineIdGenerator ??
-           ((i) => '${DateTime.now().microsecondsSinceEpoch}-$i'),
-       _afterCopyForTesting = afterCopyForTesting;
+  })  : _quarantineDirectoryOverride = quarantineDirectory,
+        _quarantineIdGenerator = quarantineIdGenerator ??
+            ((i) => '${DateTime.now().microsecondsSinceEpoch}-$i'),
+        _afterCopyForTesting = afterCopyForTesting;
   final Database db;
   final String root;
   final String? _quarantineDirectoryOverride;
@@ -66,9 +65,8 @@ class SafeOperations {
   }
 
   static Future<void> _createSchema(DatabaseExecutor d, int version) async {
-    final status = version >= 3
-        ? ", status TEXT NOT NULL DEFAULT 'completed'"
-        : '';
+    final status =
+        version >= 3 ? ", status TEXT NOT NULL DEFAULT 'completed'" : '';
     await d.execute(
       'CREATE TABLE scans(id INTEGER PRIMARY KEY, root TEXT, at TEXT, files INTEGER, bytes INTEGER, errors INTEGER$status)',
     );
@@ -155,10 +153,13 @@ class SafeOperations {
   }
 
   Future<void> protectPath(String path, {bool directory = false}) async {
-    await db.insert('protected_paths', {
-      'path': p.normalize(p.absolute(path)),
-      'is_directory': directory ? 1 : 0,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert(
+        'protected_paths',
+        {
+          'path': p.normalize(p.absolute(path)),
+          'is_directory': directory ? 1 : 0,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<List<Map<String, Object?>>> protectedPaths() =>
@@ -238,8 +239,8 @@ class SafeOperations {
           else if (sourceValid && storedExists)
             state =
                 oldState.startsWith('quarantine_') || oldState == 'quarantined'
-                ? 'quarantine_corrupt'
-                : 'interrupted_copy_corrupt';
+                    ? 'quarantine_corrupt'
+                    : 'interrupted_copy_corrupt';
           else if (storedExists)
             state = 'quarantine_corrupt';
           else

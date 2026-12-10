@@ -70,72 +70,65 @@ void main() {
     () async {
       final expectations = <int, String>{};
       expectations[await record(
-            'interrupted_duplicate',
-            originalContent: 'same',
-            storedContent: 'same',
-          )] =
-          'interrupted_duplicate';
+        'interrupted_duplicate',
+        originalContent: 'same',
+        storedContent: 'same',
+      )] = 'interrupted_duplicate';
       expectations[await record(
-            'source_changed_copy_verified',
-            originalContent: 'changed',
-            storedContent: 'expected',
-            expectedContent: 'expected',
-          )] =
-          'source_changed_copy_verified';
+        'source_changed_copy_verified',
+        originalContent: 'changed',
+        storedContent: 'expected',
+        expectedContent: 'expected',
+      )] = 'source_changed_copy_verified';
       expectations[await record(
-            'failed_source_preserved',
-            originalContent: 'expected',
-          )] =
-          'failed_source_preserved';
+        'failed_source_preserved',
+        originalContent: 'expected',
+      )] = 'failed_source_preserved';
       expectations[await record(
-            'interrupted_copy_corrupt',
-            originalContent: 'expected',
-            storedContent: 'bad',
-          )] =
-          'interrupted_copy_corrupt';
+        'interrupted_copy_corrupt',
+        originalContent: 'expected',
+        storedContent: 'bad',
+      )] = 'interrupted_copy_corrupt';
       expectations[await record(
-            'restore_duplicate',
-            originalContent: 'same',
-            storedContent: 'same',
-          )] =
-          'restore_duplicate';
+        'restore_duplicate',
+        originalContent: 'same',
+        storedContent: 'same',
+      )] = 'restore_duplicate';
       expectations[await record(
-            'restore_target_unverified_source_safe',
-            originalContent: 'different',
-            storedContent: 'expected',
-            expectedContent: 'expected',
-          )] =
-          'restore_target_unverified_source_safe';
+        'restore_target_unverified_source_safe',
+        originalContent: 'different',
+        storedContent: 'expected',
+        expectedContent: 'expected',
+      )] = 'restore_target_unverified_source_safe';
       expectations[await record(
-            'restore_copy_corrupt',
-            originalContent: 'expected',
-            storedContent: 'bad',
-          )] =
-          'restore_copy_corrupt';
+        'restore_copy_corrupt',
+        originalContent: 'expected',
+        storedContent: 'bad',
+      )] = 'restore_copy_corrupt';
       expectations[await record('recovery_required')] = 'recovery_required';
       expectations[await record(
-            'invalid_metadata_or_inaccessible',
-            storedContent: 'expected',
-            invalidPath: true,
-          )] =
-          'invalid_metadata_or_inaccessible';
+        'invalid_metadata_or_inaccessible',
+        storedContent: 'expected',
+        invalidPath: true,
+      )] = 'invalid_metadata_or_inaccessible';
       expectations[await record('quarantine_missing')] = 'quarantine_missing';
       expectations[await record(
-            'quarantine_corrupt',
-            storedContent: 'bad',
-            expectedContent: 'expected',
-          )] =
-          'quarantine_corrupt';
+        'quarantine_corrupt',
+        storedContent: 'bad',
+        expectedContent: 'expected',
+      )] = 'quarantine_corrupt';
       final before = (await Directory(
         sandbox.path,
-      ).list(recursive: true).map((e) => e.path).toList())..sort();
+      ).list(recursive: true).map((e) => e.path).toList())
+        ..sort();
       await ops.reconcileInterrupted();
       for (final entry in expectations.entries) {
         final row = (await db.query(
           'quarantine',
           where: 'id = ?',
           whereArgs: [entry.key],
-        )).single;
+        ))
+            .single;
         expect(row['state'], entry.value);
       }
       final afterFirst = await db.query('quarantine');
@@ -145,13 +138,15 @@ void main() {
           'quarantine',
           where: 'id = ?',
           whereArgs: [entry.key],
-        )).single;
+        ))
+            .single;
         expect(row['state'], entry.value);
       }
       expect(
         (await Directory(
           sandbox.path,
-        ).list(recursive: true).map((e) => e.path).toList())..sort(),
+        ).list(recursive: true).map((e) => e.path).toList())
+          ..sort(),
         before,
       );
       expect(afterFirst.length, expectations.length);
@@ -178,7 +173,8 @@ void main() {
         'quarantine',
         where: 'id = ?',
         whereArgs: [id],
-      )).single;
+      ))
+          .single;
       expect(row['state'], 'quarantined');
       expect(await File(row['stored'] as String).exists(), isTrue);
     },
@@ -204,7 +200,8 @@ void main() {
         'quarantine',
         where: 'id = ?',
         whereArgs: [id],
-      )).single;
+      ))
+          .single;
       expect(row['state'], 'failed_source_preserved');
       expect(await source.readAsString(), 'safe original');
     },

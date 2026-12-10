@@ -76,8 +76,7 @@ class SafetyEngine {
         RegExp(
           r'\.(pdf|docx?|odt|rtf|pptx?|xlsx?|csv|zip|rar|7z)$',
           caseSensitive: false,
-        ).hasMatch(lower))
-      return Safety.yellow;
+        ).hasMatch(lower)) return Safety.yellow;
     // GREEN is restricted to unmistakable temporary files inside a recognized
     // temporary/cache subtree. It is only a candidate, not deletion approval.
     if (_knownCachePath.hasMatch(path) && _temporarySuffix.hasMatch(lower))
@@ -86,14 +85,14 @@ class SafetyEngine {
   }
 
   static String reason(String path, Safety safety) => switch (safety) {
-    Safety.red =>
-      'Potentially protected material based on path keywords; never eligible for cleanup.',
-    Safety.yellow =>
-      'Academic or document-like material; review manually. Age and type do not prove disposability.',
-    Safety.green =>
-      'Temporary-suffix file in a recognized cache/temp subtree; verify before explicit cleanup.',
-    Safety.unknown => 'Purpose is unclear; excluded from cleanup.',
-  };
+        Safety.red =>
+          'Potentially protected material based on path keywords; never eligible for cleanup.',
+        Safety.yellow =>
+          'Academic or document-like material; review manually. Age and type do not prove disposability.',
+        Safety.green =>
+          'Temporary-suffix file in a recognized cache/temp subtree; verify before explicit cleanup.',
+        Safety.unknown => 'Purpose is unclear; excluded from cleanup.',
+      };
 
   static String category(String path) {
     final s = path.toLowerCase();
@@ -102,8 +101,7 @@ class SafetyEngine {
     if (s.contains('.gradle') ||
         s.contains('node_modules') ||
         s.contains('__pycache__') ||
-        s.contains('/build/'))
-      return 'Development';
+        s.contains('/build/')) return 'Development';
     if (s.contains('download')) return 'Downloads';
     if (s.contains('cache')) return 'Cache';
     if (RegExp(r'\.(jpg|jpeg|png|mp4|mov|mp3)$').hasMatch(s)) return 'Media';
