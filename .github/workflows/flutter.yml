@@ -31,7 +31,23 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
       - name: Check Dart formatting
-        run: dart format --output=none --set-exit-if-changed lib test
+        shell: bash
+        run: |
+          set +e
+          dart format --output=none --set-exit-if-changed --verbose lib test > format.log 2>&1
+          result=$?
+          cat format.log
+          if [ "$result" -ne 0 ]; then
+            echo '::error title=FORMAT_CHECK_FAILED::See the format-diagnostics artifact for exact formatter output.'
+          fi
+          exit "$result"
+      - name: Preserve format diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: format-diagnostics
+          path: format.log
+          if-no-files-found: ignore
       - name: Analyze
         shell: bash
         run: |
@@ -95,7 +111,20 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
       - name: Build Windows
-        run: flutter build windows --release
+        shell: pwsh
+        run: |
+          flutter build windows --release *> windows-build.log
+          $result = $LASTEXITCODE
+          Get-Content windows-build.log
+          "WINDOWS_BUILD_EXIT_CODE=$result"
+          exit $result
+      - name: Preserve Windows build log
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-build-log
+          path: windows-build.log
+          if-no-files-found: ignore
       - name: Collect safe Windows diagnostics on failure
         if: failure()
         shell: pwsh
