@@ -67,9 +67,27 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
       - name: Analyze
-        run: flutter analyze
+        shell: bash
+        run: |
+          set +e
+          flutter analyze > analyze.log 2>&1
+          result=$?
+          cat analyze.log
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r line; do echo "::error title=ANALYZE_DIAGNOSTIC::$line"; done < analyze.log
+          fi
+          exit "$result"
       - name: Test
-        run: flutter test --reporter expanded
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded > test.log 2>&1
+          result=$?
+          cat test.log
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r line; do echo "::error title=TEST_DIAGNOSTIC::$line"; done < test.log
+          fi
+          exit "$result"
 
   format-source:
     name: Format checked-out source with pinned Flutter SDK
@@ -164,6 +182,7 @@ jobs:
           $result = $LASTEXITCODE
           Get-Content windows-build-verbose.log
           "WINDOWS_BUILD_EXIT_CODE=$result"
+          Set-Content windows-build-exit-code.txt $result
           exit $result
       - name: Surface CMake command and generator from verbose log
         if: always()
@@ -172,6 +191,10 @@ jobs:
           if (Test-Path windows-build-verbose.log) {
             $matches = Select-String windows-build-verbose.log -Pattern 'cmake.exe|cmake -|Visual Studio [0-9]+|CMAKE_GENERATOR|CMakeCache.txt' | Select-Object -First 30
             foreach ($m in $matches) { Write-Output "::error title=WINDOWS_CMAKE_TRACE::$($m.Line)" }
+            if ((Test-Path windows-build-exit-code.txt) -and (Get-Content windows-build-exit-code.txt) -ne '0') {
+              $failures = Select-String windows-build-verbose.log -Pattern 'error|failed|exception|could not|not found|MSB[0-9]+' | Select-Object -First 30
+              foreach ($m in $failures) { Write-Output "::error title=WINDOWS_BUILD_DIAGNOSTIC::$($m.Line)" }
+            }
           }
       - name: Preserve full Windows verbose build log
         if: always()
@@ -214,12 +237,9 @@ jobs:
           result=$?
           cat android-build.log
           if [ "$result" -ne 0 ]; then
-            encoded=$(gzip -c android-build.log | base64 -w0)
-            i=0
-            while IFS= read -r chunk; do
-              echo "::error title=ANDROID_BUILD_LOG_${i}::$chunk"
-              i=$((i + 1))
-            done < <(printf '%s' "$encoded" | fold -w 1000)
+            grep -Ei 'error|failed|exception|could not|not found' android-build.log | head -n 30 | while IFS= read -r line; do
+              echo "::error title=ANDROID_BUILD_DIAGNOSTIC::$line"
+            done
           fi
           exit $result
       - name: Preserve APK build log
