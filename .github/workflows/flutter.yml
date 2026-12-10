@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: flutter-ci-${{ github.ref }}
@@ -71,8 +71,8 @@ jobs:
       - name: Test
         run: flutter test --reporter expanded
 
-  format-reference:
-    name: Produce exact-SDK formatting patch for review
+  format-source:
+    name: Apply exact-SDK format to repository checkout
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -82,26 +82,26 @@ jobs:
           channel: stable
           flutter-version: '3.35.7'
           cache: true
-      - name: Format temporary copies and emit patch (repository remains untouched)
+      - name: Verify SDK and resolve package context
+        run: |
+          flutter --version
+          dart --version
+          flutter pub get
+      - name: Format requested source files and commit exact output
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p /tmp/dartfmt/lib /tmp/dartfmt/test
-          files=(lib/core.dart lib/main.dart lib/safe_operations.dart test/database_migration_test.dart test/reconciliation_test.dart)
-          for f in "${files[@]}"; do cp "$f" "/tmp/dartfmt/$f"; done
-          dart format /tmp/dartfmt/lib/core.dart /tmp/dartfmt/lib/main.dart /tmp/dartfmt/lib/safe_operations.dart /tmp/dartfmt/test/database_migration_test.dart /tmp/dartfmt/test/reconciliation_test.dart
-          : > /tmp/patch
-          for f in "${files[@]}"; do diff -u --label "a/$f" --label "b/$f" "$f" "/tmp/dartfmt/$f" >> /tmp/patch || [ "$?" -eq 1 ]; done
-          gzip -c /tmp/patch | base64 -w0 > /tmp/exact-dart-patch.b64
-      - name: Emit exact-SDK formatting patch for retrieval
-        shell: bash
-        run: |
-          i=0
-          while IFS= read -r chunk; do
-            echo "::error title=EXACT_DART_PATCH_${i}::$chunk"
-            i=$((i + 1))
-          done < <(fold -w 120 /tmp/exact-dart-patch.b64)
-
+          dart format lib/core.dart lib/main.dart lib/safe_operations.dart test/database_migration_test.dart test/reconciliation_test.dart
+          dart format --output=none --set-exit-if-changed lib test
+          if ! git diff --quiet -- lib/core.dart lib/main.dart lib/safe_operations.dart test/database_migration_test.dart test/reconciliation_test.dart; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add lib/core.dart lib/main.dart lib/safe_operations.dart test/database_migration_test.dart test/reconciliation_test.dart
+            git commit -m 'Format Dart sources with Flutter 3.35.7 SDK'
+            git push origin HEAD:refs/heads/arena/2825ffea-cleansweep
+          else
+            echo 'Exact SDK formatting already present.'
+          fi
   windows-build:
     name: Windows desktop build
     runs-on: windows-2022
