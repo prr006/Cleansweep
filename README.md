@@ -1,44 +1,53 @@
 # CleanSweep
 
-CleanSweep is a local-first Flutter storage analyzer. This branch preserves the existing dark Material 3 UI and provides user-selected folder scanning, conservative classification, streaming SHA-256 duplicate verification, local SQLite scan history, manual protected path rules, and explicit quarantine/restore for individually selected GREEN files.
+CleanSweep is a local-first Flutter storage analyzer. This branch preserves the current dark Material 3 application and provides user-selected folder scanning, conservative classifications, streaming SHA-256 duplicate verification, local SQLite scan history, manual protected-path rules, and explicitly confirmed quarantine/restore for individual GREEN candidates.
 
-## Safety behavior
+## Verified functionality in source
 
-- Scans only a user-selected directory. No claim of unrestricted or whole-device access.
-- Recursive scanning does not follow symbolic links, checks cancellation, and records inaccessible-entry issues. Windows junction/reparse-point behavior is subject to Dart/platform filesystem APIs and has not been tested here.
-- GREEN is a **heuristic candidate**, not proof that contents are disposable: currently a `.tmp`, `.temp`, or `.dmp` file under a recognized cache/temp subtree. It is never automatically selected. The user sees each path, size, category, reason and a confirmation preview before quarantine.
-- YELLOW document/academic-like files are review-only; RED path-keyword and known development-data rules are excluded; UNKNOWN is excluded. These filename/path heuristics can miss sensitive material and cannot replace human review.
-- Manual file and directory rules are stored locally in SQLite and excluded from Smart Cleanup. Removing a manual rule does not override an automatic RED classification.
-- Quarantine accepts only GREEN regular files, never directories. It revalidates path, file type, size and modification time, hashes the source and copied file, and refuses restore conflicts/overwrites. Quarantine is reversible only while its stored copy remains intact.
-- No permanent deletion is exposed in the UI. A low-level service method for permanent removal is not connected to user controls.
-- Interrupted records are displayed for review but automatic crash reconciliation is not implemented. OS Trash/Recycle Bin integration is not implemented.
-- Browser, game launcher, storage capacity/volume reporting, native MediaStore/Files provider integration, OCR, full category/age/extension analysis and broader platform cache operations are not implemented. Browser/gaming screens state this limitation.
-- Desktop uses SQLite FFI; mobile uses the `sqflite` platform driver. File picker access is limited to OS-granted/user-selected locations. Mobile picker behavior may not return ordinary filesystem paths for every provider.
+- User-selected directory traversal, cancellation checks, entry-level error reporting, and no-follow listing for link entries.
+- Manual file/directory protection rules stored in SQLite; Smart Cleanup excludes protected descendants and automatic RED/UNKNOWN/YELLOW items.
+- The user selects GREEN candidates individually, sees a full path/size/category/classification/reason preview, and explicitly confirms a quarantine operation. No automatic or permanent deletion is exposed in the UI.
+- Quarantine copies to an app-managed directory with exclusive destination creation, verifies SHA-256, rechecks the source, and removes the source only after the copy is verified. Restore verifies the quarantine content and refuses destination conflicts. Existing copies are preserved when an operation is uncertain.
+- Quarantine history exposes incomplete and missing/corrupt-file states. A non-destructive reconciliation pass checks filesystem state and updates metadata; it never removes files.
+- Scan history records the selected folder, timestamp, file count, total bytes, inaccessible-entry count, and completion/cancellation status. Clearing it deletes summaries only.
 
-## Development
+These statements describe implementation, not a verified production build. Flutter tooling was unavailable in this workspace; exact command results appear below.
 
-Requires Flutter 3.27+ and its compatible bundled Dart SDK, plus platform build toolchains.
+## Database schema and migrations
 
-```sh
-flutter pub get
-flutter analyze
-flutter test
-flutter run -d <device>
-```
+SQLite schema version 3 is initialized by `SafeOperations.openDatabase`:
 
-Build targets when toolchains are installed:
+- `scans`: folder, timestamp, file/byte/error totals, status.
+- `protected_paths`: manually protected file/directory paths.
+- `quarantine`: original/stored paths, byte count, SHA-256, timestamps, state.
+- `cleanup_history`: reserved operation-history table.
 
-```sh
-flutter build windows
-flutter build linux
-flutter build macos
-flutter build apk
-flutter build appbundle
-flutter build ios
-```
+Fresh databases create version 3. Migration 1→2 creates the protection/quarantine/history tables without dropping `scans`; migration 2→3 adds `scans.status` with a `completed` default. Migration tests use temporary SQLite files and assert old scan rows persist. Schema upgrades are versioned; no migration intentionally clears existing records.
 
-iOS builds require macOS and Xcode. Windows desktop builds require Visual Studio C++ tools; Linux requires Flutter Linux desktop dependencies; Android requires Android SDK/NDK setup.
+## Quarantine recovery limits
 
-## Data and tests
+Reconciliation recognizes interrupted copy/move/restore states and verifies available copies without deleting either. Ambiguous/corrupt records remain flagged for review. It cannot reconstruct data if both original and quarantine copies are absent or damaged, and it does not automatically decide which of two valid copies to remove. OS Trash/Recycle Bin integration is not implemented. Never treat a `recovery_required`, `interrupted_*`, `*_corrupt`, `*_missing`, or invalid-metadata state as a completed cleanup.
 
-Local SQLite stores scan summaries, manual protected paths, quarantine metadata and operation state; file contents are never stored in SQLite. No telemetry, account, external AI, or cloud upload is configured. Automated tests use temporary sandbox directories and synthetic data. The current development environment does not have Flutter installed, so tests/builds must be run in a Flutter-equipped environment before release.
+## Windows and platform limitations
+
+Windows is not yet verified here. Path comparisons are case-insensitive in the service on Windows and use normalized path boundaries, including drive/UNC handling where Dart's `path` implementation provides it. The scanner and operation guard reject links that Dart reports as symbolic links. Dart's path-based APIs do **not** provide complete protection against hostile concurrent path replacement; junctions/reparse points may not be consistently exposed as links, and native handle-relative Windows APIs would be needed for a complete guarantee. Locked files and permission-denied paths are reported as failures; they are not forcibly removed.
+
+No OS volume/capacity APIs, native trash integration, MediaStore/Files provider integration, browser/game cleanup, OCR, or filesystem-wide scanning are implemented. Mobile access remains limited to picker grants and platform sandbox rules. Some mobile document providers do not expose ordinary file paths, so they may not work with the current path-based scanner/quarantine.
+
+GREEN remains heuristic, not proof of disposability: currently temporary-suffix files in recognized temporary/cache subtrees. This rule does not use age or size alone. Human review and the confirmation preview remain required. Filename/path safety rules can miss sensitive content.
+
+## Development and actual verification in this workspace
+
+Requires Flutter 3.27+ with its bundled Dart SDK and relevant platform toolchains.
+
+Commands attempted on 2026-12-10:
+
+- `flutter pub get` — **not run**: shell reported `flutter: command not found`.
+- `flutter analyze` — **not run**: shell reported `flutter: command not found`.
+- `flutter test` — **not run**: shell reported `flutter: command not found`.
+- `flutter build windows` — **not run**: shell reported `flutter: command not found`.
+- `flutter build apk` — **not run**: shell reported `flutter: command not found`.
+
+Tests have been added for scanner/classifier behavior, streaming hash/duplicates, SQLite initialization and migrations, quarantine/restore, copy conflicts, integrity failures, manual protection, path boundaries, and recovery states. They must be run in a Flutter-equipped CI/development environment before release. No successful compilation, analyzer, test, or platform build is claimed.
+
+All scan and quarantine metadata remains local. The app stores no file contents in SQLite, uses no telemetry, account, external AI, or cloud upload.

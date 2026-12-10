@@ -7,29 +7,44 @@ import 'core.dart';
 /// Explicitly invoked, individual-file quarantine. The caller must present a
 /// complete preview and obtain confirmation before calling quarantine().
 class SafeOperations {
-  SafeOperations(this.db, this.root, {String? quarantineDirectory}) : _quarantineDirectoryOverride = quarantineDirectory;
+  SafeOperations(this.db, this.root, {String? quarantineDirectory, String Function(int index)? quarantineIdGenerator, Future<void> Function(File source)? afterCopyForTesting})
+      : _quarantineDirectoryOverride = quarantineDirectory,
+        _quarantineIdGenerator = quarantineIdGenerator ?? ((i) => '${DateTime.now().microsecondsSinceEpoch}-$i'),
+        _afterCopyForTesting = afterCopyForTesting;
   final Database db;
   final String root;
   final String? _quarantineDirectoryOverride;
+  final String Function(int index) _quarantineIdGenerator;
+  // Fault-injection seam used only by isolated filesystem tests.
+  final Future<void> Function(File source)? _afterCopyForTesting;
 
-  static Future<Database> openDatabase() async {
-    final support = await getApplicationSupportDirectory();
+  static const schemaVersion = 3;
+
+  static Future<Database> openDatabase({String? databasePath, int version = schemaVersion}) async {
+    final support = databasePath == null ? await getApplicationSupportDirectory() : Directory(p.dirname(p.absolute(databasePath)));
     final q = Directory(p.join(support.path, 'quarantine'));
     await q.create(recursive: true);
-    final database = await databaseFactory.openDatabase(p.join(support.path, 'cleansweep.db'), options: OpenDatabaseOptions(version: 3, onCreate: (d, _) async {
-      await d.execute('CREATE TABLE scans(id INTEGER PRIMARY KEY, root TEXT, at TEXT, files INTEGER, bytes INTEGER, errors INTEGER, status TEXT NOT NULL DEFAULT 'completed')');
-      await d.execute('CREATE TABLE quarantine(id INTEGER PRIMARY KEY AUTOINCREMENT, original TEXT NOT NULL, stored TEXT NOT NULL, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, modified TEXT NOT NULL, created TEXT NOT NULL, state TEXT NOT NULL)');
-      await d.execute('CREATE TABLE protected_paths(path TEXT PRIMARY KEY, is_directory INTEGER NOT NULL DEFAULT 0)');
-      await d.execute('CREATE TABLE cleanup_history(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, action TEXT, at TEXT, result TEXT)');
-    }, onUpgrade: (d, old, _) async {
-      if (old < 2) {
-        await d.execute('CREATE TABLE IF NOT EXISTS quarantine(id INTEGER PRIMARY KEY AUTOINCREMENT, original TEXT NOT NULL, stored TEXT NOT NULL, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, modified TEXT NOT NULL, created TEXT NOT NULL, state TEXT NOT NULL)');
-        await d.execute('CREATE TABLE IF NOT EXISTS protected_paths(path TEXT PRIMARY KEY, is_directory INTEGER NOT NULL DEFAULT 0)');
-        await d.execute('CREATE TABLE IF NOT EXISTS cleanup_history(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, action TEXT, at TEXT, result TEXT)');
-      }
-      if (old < 3) await d.execute("ALTER TABLE scans ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'");
-    }));
-    return database;
+    final dbPath = databasePath ?? p.join(support.path, 'cleansweep.db');
+    return databaseFactory.openDatabase(dbPath, options: OpenDatabaseOptions(
+      version: version,
+      onCreate: (d, _) async => _createSchema(d, version),
+      onUpgrade: (d, old, next) async {
+        if (old < 2 && next >= 2) await _createVersion2Tables(d);
+        if (old < 3 && next >= 3) await d.execute("ALTER TABLE scans ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'");
+      },
+    ));
+  }
+
+  static Future<void> _createVersion2Tables(DatabaseExecutor d) async {
+    await d.execute('CREATE TABLE IF NOT EXISTS quarantine(id INTEGER PRIMARY KEY AUTOINCREMENT, original TEXT NOT NULL, stored TEXT NOT NULL, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, modified TEXT NOT NULL, created TEXT NOT NULL, state TEXT NOT NULL)');
+    await d.execute('CREATE TABLE IF NOT EXISTS protected_paths(path TEXT PRIMARY KEY, is_directory INTEGER NOT NULL DEFAULT 0)');
+    await d.execute('CREATE TABLE IF NOT EXISTS cleanup_history(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, action TEXT, at TEXT, result TEXT)');
+  }
+
+  static Future<void> _createSchema(DatabaseExecutor d, int version) async {
+    final status = version >= 3 ? ", status TEXT NOT NULL DEFAULT 'completed'" : '';
+    await d.execute('CREATE TABLE scans(id INTEGER PRIMARY KEY, root TEXT, at TEXT, files INTEGER, bytes INTEGER, errors INTEGER$status)');
+    if (version >= 2) await _createVersion2Tables(d);
   }
 
   Future<String> _quarantineDirectory() async {
@@ -38,20 +53,38 @@ class SafeOperations {
     return p.normalize(p.absolute(p.join(support.path, 'quarantine')));
   }
 
+  String _normalizedPath(String path) => p.normalize(p.absolute(path));
+
+  String _comparisonPath(String path) => Platform.isWindows ? _normalizedPath(path).toLowerCase() : _normalizedPath(path);
+
+  bool _isSameOrWithin(String parent, String child, {bool allowSame = true}) {
+    final rel = p.relative(_comparisonPath(child), from: _comparisonPath(parent));
+    if (rel == '.') return allowSame;
+    return !p.isAbsolute(rel) && rel != '..' && !rel.startsWith('..${p.separator}');
+  }
+
   Future<void> _assertManagedPath(String path) async {
-    if (!p.isWithin(await _quarantineDirectory(), p.normalize(p.absolute(path)))) {
-      throw StateError('Quarantine metadata points outside the managed quarantine directory.');
+    final root = await _quarantineDirectory();
+    if (!_isSameOrWithin(root, path, allowSame: false)) throw StateError('Quarantine metadata points outside the managed quarantine directory.');
+    var cursor = _normalizedPath(path);
+    while (_isSameOrWithin(root, cursor)) {
+      if (await FileSystemEntity.type(cursor, followLinks: false) == FileSystemEntityType.link) throw StateError('Quarantine path contains a symbolic link.');
+      if (_comparisonPath(cursor) == _comparisonPath(root)) break;
+      cursor = p.dirname(cursor);
     }
   }
 
   Future<void> _copyExclusive(File source, File target) async {
-    // Reserve the destination atomically. File.copy() would overwrite an
-    // existing file if a path appeared between checking and copying.
+    // Create with exclusive mode so a pre-existing destination is never
+    // overwritten. Dart's path APIs cannot eliminate every attacker-controlled
+    // replace/symlink race between creation and opening; quarantine lives in
+    // app-private storage, but native handle-relative APIs are needed for a
+    // complete adversarial guarantee on Windows and POSIX.
     await target.create(exclusive: true);
     try {
       await source.openRead().pipe(target.openWrite());
     } catch (_) {
-      if (await target.exists()) await target.delete();
+      // Preserve partial evidence for reconciliation; the source is untouched.
       rethrow;
     }
   }
@@ -68,6 +101,53 @@ class SafeOperations {
 
   Future<List<Map<String, Object?>>> quarantineEntries() => db.query('quarantine', orderBy: 'created DESC');
 
+  /// Non-destructive recovery inspection. Never deletes either copy. It only
+  /// updates a record to describe verified on-disk state; ambiguous states stay
+  /// explicitly marked for manual review.
+  Future<void> reconcileInterrupted() async {
+    final rows = await db.query('quarantine', where: 'state IN (?, ?, ?, ?, ?)', whereArgs: ['moving','interrupted','restoring','restore_interrupted','quarantined']);
+    for (final row in rows) {
+      final id = (row['id'] as num).toInt();
+      final original = row['original'] as String;
+      final stored = row['stored'] as String;
+      final expected = row['sha256'] as String;
+      var state = 'recovery_required';
+      try {
+        await _assertManagedPath(stored);
+        final sourceType = await FileSystemEntity.type(original, followLinks: false);
+        final storedType = await FileSystemEntity.type(stored, followLinks: false);
+        final sourceExists = sourceType == FileSystemEntityType.file;
+        final storedExists = storedType == FileSystemEntityType.file;
+        final sourceValid = sourceExists && await digest(File(original)) == expected;
+        final storedValid = storedExists && await digest(File(stored)) == expected;
+        final oldState = row['state'];
+        if (oldState == 'quarantined') {
+          if (storedValid) state = 'quarantined';
+          else if (sourceValid && !storedExists) state = 'quarantine_missing_source_available';
+          else if (storedExists) state = 'quarantine_corrupt';
+          else state = 'quarantine_missing';
+        } else if (oldState == 'moving' || oldState == 'interrupted') {
+          if (!sourceExists && storedValid) state = 'quarantined';
+          else if (sourceValid && storedValid) state = 'interrupted_duplicate';
+          else if (sourceValid && !storedExists) state = 'failed_source_preserved';
+          else if (sourceExists && storedValid && !sourceValid) state = 'source_changed_copy_verified';
+          else if (sourceExists && storedExists) state = 'interrupted_copy_corrupt';
+          else state = 'recovery_required';
+        } else {
+          if (sourceValid && !storedExists) state = 'restored';
+          else if (!sourceExists && storedValid) state = 'quarantined';
+          else if (sourceValid && storedValid) state = 'restore_duplicate';
+          else if (storedValid && sourceExists) state = 'restore_target_unverified_source_safe';
+          else if (sourceValid && storedExists) state = 'restore_copy_corrupt';
+          else state = 'recovery_required';
+        }
+      } catch (_) {
+        state = 'invalid_metadata_or_inaccessible';
+      }
+      await db.update('quarantine', {'state': state}, where: 'id = ?', whereArgs: [id]);
+    }
+  }
+
   Future<void> clearScanHistory() async => db.delete('scans');
 
   Future<bool> _isUserProtected(String path) async {
@@ -75,21 +155,28 @@ class SafeOperations {
     final rows = await db.query('protected_paths');
     for (final row in rows) {
       final protected = row['path'] as String;
-      if (normalized == protected || (row['is_directory'] == 1 && p.isWithin(protected, normalized))) return true;
+      if (_isSameOrWithin(protected, normalized, allowSame: true) && (row['is_directory'] == 1 || _comparisonPath(normalized) == _comparisonPath(protected))) return true;
     }
     return false;
   }
 
   Future<void> _validate(FoundFile item) async {
     if (item.safety != Safety.green) throw StateError('Only GREEN candidates can be quarantined. YELLOW, RED, and UNKNOWN are excluded.');
-    final path = p.normalize(p.absolute(item.path));
-    final selectedRoot = p.normalize(p.absolute(root));
-    if (!p.isWithin(selectedRoot, path)) throw StateError('Path is outside the selected scan root.');
+    final path = _normalizedPath(item.path);
+    final selectedRoot = _normalizedPath(root);
+    if (!_isSameOrWithin(selectedRoot, path, allowSame: false)) throw StateError('Path is outside the selected scan root.');
     if (await _isUserProtected(path)) throw StateError('The path is on the user-protected list.');
-    // Refuse symlinks in any path component, not merely the leaf.
+    // Refuse visible symbolic links in every component, including the root.
+    // Some Windows junction/reparse-point types are not exposed reliably by
+    // Dart's FileSystemEntity API; see README for this platform limitation.
     var cursor = path;
-    while (cursor != selectedRoot && p.isWithin(selectedRoot, cursor)) {
-      if (await FileSystemEntity.type(cursor, followLinks: false) == FileSystemEntityType.link) throw StateError('Symbolic links are not eligible.');
+    while (_isSameOrWithin(selectedRoot, cursor)) {
+      final type = await FileSystemEntity.type(cursor, followLinks: false);
+      if (type == FileSystemEntityType.link) throw StateError('Symbolic links are not eligible.');
+      if (_comparisonPath(cursor) == _comparisonPath(selectedRoot)) {
+        if (type != FileSystemEntityType.directory) throw StateError('Selected scan root is not a regular accessible directory.');
+        break;
+      }
       cursor = p.dirname(cursor);
     }
     if (await FileSystemEntity.type(path, followLinks: false) != FileSystemEntityType.file) throw StateError('Only regular files can be quarantined.');
@@ -107,16 +194,22 @@ class SafeOperations {
       final stat = await source.stat();
       if (stat.size != item.size || stat.modified != item.modified) throw StateError('File changed since scan: ${item.path}');
       final hash = await digest(source);
+      final afterHash = await source.stat();
+      if (afterHash.size != item.size || afterHash.modified != item.modified) throw StateError('File changed while its checksum was being calculated: ${item.path}');
       final quarantineDir = await _quarantineDirectory();
       await Directory(quarantineDir).create(recursive: true);
-      final id = DateTime.now().microsecondsSinceEpoch.toString() + '-$completed';
+      final id = _quarantineIdGenerator(completed);
       final destination = p.join(quarantineDir, id);
+      await _assertManagedPath(destination);
       final record = await db.insert('quarantine', {'original': item.path, 'stored': destination, 'bytes': stat.size, 'sha256': hash, 'modified': stat.modified.toIso8601String(), 'created': DateTime.now().toIso8601String(), 'state': 'moving'});
       try {
         await _copyExclusive(source, File(destination));
+        await _afterCopyForTesting?.call(source);
         if (await digest(File(destination)) != hash) throw FileSystemException('Integrity verification failed', destination);
         // Recheck source content immediately before deletion to catch concurrent changes.
-        if (await digest(source) != hash) throw FileSystemException('Source changed during quarantine; original was retained', item.path);
+        final finalHash = await digest(source);
+        final finalStat = await source.stat();
+        if (finalHash != hash || finalStat.size != item.size || finalStat.modified != item.modified) throw FileSystemException('Source changed during quarantine; original was retained', item.path);
         // Only delete the source after verified copy. If deletion fails, retain
         // both copies and mark operation interrupted for explicit recovery.
         await source.delete();
@@ -135,12 +228,25 @@ class SafeOperations {
     if (rows.isEmpty) throw StateError('Quarantine entry is unavailable.');
     final row = rows.single; final original = row['original'] as String; final stored = row['stored'] as String; final expected = row['sha256'] as String;
     await _assertManagedPath(stored);
+    if (!p.isAbsolute(original) || _isSameOrWithin(await _quarantineDirectory(), original)) throw StateError('Quarantine metadata contains an invalid restore path.');
+    final storedType = await FileSystemEntity.type(stored, followLinks: false);
+    if (storedType != FileSystemEntityType.file || !RegExp(r'^[0-9a-f]{64}$').hasMatch(expected)) throw StateError('Quarantine file or integrity metadata is invalid.');
+    if (await digest(File(stored)) != expected) throw StateError('Quarantine file failed integrity verification; original data was not changed.');
+    // Check existing ancestors for links before creating missing directories.
+    var parent = p.dirname(_normalizedPath(original));
+    while (true) {
+      final type = await FileSystemEntity.type(parent, followLinks: false);
+      if (type == FileSystemEntityType.link) throw StateError('Restore path contains a symbolic link.');
+      final next = p.dirname(parent);
+      if (next == parent) break;
+      parent = next;
+    }
     if (await FileSystemEntity.type(original, followLinks:false) != FileSystemEntityType.notFound) throw StateError('Restore conflict: destination already exists; no file was overwritten.');
     final dest = File(original); await dest.parent.create(recursive:true);
     await db.update('quarantine', {'state':'restoring'}, where:'id = ?', whereArgs:[id]);
     try {
       await _copyExclusive(File(stored), dest);
-      if (await digest(dest) != expected) { await dest.delete(); throw FileSystemException('Restored file failed integrity check', original); }
+      if (await digest(dest) != expected) throw FileSystemException('Restored file failed integrity check; both copies are retained for review.', original);
       await dest.setLastModified(DateTime.parse(row['modified'] as String));
       await File(stored).delete();
       await db.update('quarantine', {'state':'restored'}, where:'id = ?', whereArgs:[id]);

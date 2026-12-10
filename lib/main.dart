@@ -2,15 +2,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart' as sq;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core.dart';
 import 'safe_operations.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  try {
-    if (!Platform.isAndroid && !Platform.isIOS) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
-  } catch (_) {}
+  if (!Platform.isAndroid && !Platform.isIOS) { sqfliteFfiInit(); databaseFactory = databaseFactoryFfi; }
   runApp(const CleanSweepApp());
 }
 
@@ -28,10 +27,10 @@ class _AppState extends State<CleanSweepApp> {
   final icons=[Icons.space_dashboard,Icons.search,Icons.cleaning_services,Icons.school,Icons.code,Icons.insert_drive_file,Icons.content_copy,Icons.shield,Icons.inventory_2,Icons.history,Icons.settings,Icons.web,Icons.sports_esports];
 
   Future<void> runScan() async {
-    final path=await FilePicker.platform.getDirectoryPath(dialogTitle:'Choose a folder CleanSweep may analyze');
-    if(path==null)return;
-    setState(() { busy=true; cancelled=false; root=path; scan=null; duplicateGroups=[]; status='Scanning $path'; });
     try {
+      final path=await FilePicker.platform.getDirectoryPath(dialogTitle:'Choose a folder CleanSweep may analyze');
+      if(path==null)return;
+      setState(() { busy=true; cancelled=false; root=path; scan=null; duplicateGroups=[]; status='Scanning $path'; });
       final found=await Scanner.scan(path,cancelled:()=>cancelled,onProgress:(n){if(mounted)setState(()=>status='Checked $n files…');});
       final rules=await _fetchProtectedRules();
       if(!mounted)return;
@@ -40,8 +39,10 @@ class _AppState extends State<CleanSweepApp> {
     } catch(e) { if(mounted)setState(() { busy=false; status='Scan could not complete: $e'; }); }
   }
   Future<void> _saveScan(ScanResult r,String path) async {
-    try { final db=await SafeOperations.openDatabase(); await db.insert('scans',{'root':path,'at':DateTime.now().toIso8601String(),'files':r.files.length,'bytes':r.total,'errors':r.errors,'status':r.cancelled?'cancelled':'completed'}); await db.close(); }
+    sq.Database? db;
+    try { db=await SafeOperations.openDatabase(); await db.insert('scans',{'root':path,'at':DateTime.now().toIso8601String(),'files':r.files.length,'bytes':r.total,'errors':r.errors,'status':r.cancelled?'cancelled':'completed'}); }
     catch(e){if(mounted)setState(()=>status+=' · History unavailable: $e');}
+    finally { await db?.close(); }
   }
 
   @override Widget build(BuildContext context){
@@ -94,7 +95,7 @@ class _AppState extends State<CleanSweepApp> {
   Future<void> _removeProtection(String path)async{final ok=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Remove manual protection?'),content:Text('Remove this manual rule for $path? Automatic RED classifications are never overridden.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Keep protected')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Remove rule'))]));if(ok!=true)return;final db=await SafeOperations.openDatabase();try{await SafeOperations(db,'').removeProtection(path);}finally{await db.close();}if(mounted)setState(()=>manualProtectionRules.removeWhere((r)=>r['path']==p.normalize(p.absolute(path))));}
 
   Widget _quarantine()=>FutureBuilder<List<Map<String,Object?>>>(future:_loadQuarantine(),builder:(context,snapshot){if(snapshot.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());if(snapshot.hasError)return _info('Quarantine','Could not load local records: ${snapshot.error}');final entries=snapshot.data??[];if(entries.isEmpty)return _info('Quarantine','Quarantine is empty. Only explicitly confirmed GREEN individual files can be moved here.');return ListView(children:[const Padding(padding:EdgeInsets.all(8),child:Text('Files remain on this device in CleanSweep-managed quarantine. Integrity is verified during restore. Interrupted items are shown and need attention.')),for(final row in entries)Card(child:ListTile(leading:Icon(row['state']=='quarantined'?Icons.inventory_2:Icons.warning_amber_rounded,color:row['state']=='quarantined'?const Color(0xff73e0bd):Colors.amber),title:Text(p.basename(row['original'] as String)),subtitle:Text('${row['original']}\n${formatBytes((row['bytes'] as num).toInt())} · ${row['state']} · ${row['created']}'),isThreeLine:true,trailing:row['state']=='quarantined'?FilledButton(onPressed:()=>_restore(row),child:const Text('Restore')):const Text('Review needed')))]);});
-  Future<List<Map<String,Object?>>> _loadQuarantine()async{final db=await SafeOperations.openDatabase();try{return await SafeOperations(db,'').quarantineEntries();}finally{await db.close();}}
+  Future<List<Map<String,Object?>>> _loadQuarantine()async{final db=await SafeOperations.openDatabase();try{final ops=SafeOperations(db,'');await ops.reconcileInterrupted();return await ops.quarantineEntries();}finally{await db.close();}}
   Future<void> _restore(Map<String,Object?> row)async{final id=(row['id'] as num).toInt();final ok=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Restore file?'),content:Text('Restore to original location? Existing files are never overwritten.\n\n${row['original']}'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Restore'))]));if(ok!=true)return;final db=await SafeOperations.openDatabase();try{await SafeOperations(db,root??p.dirname(row['original'] as String)).restore(id);if(mounted)setState(()=>status='File restored and integrity verified');}catch(e){if(mounted)await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Restore not completed'),content:Text('$e'),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))]));}finally{await db.close();}if(mounted)setState(()=>{});}
 
   Widget _settings()=>_info('Privacy & settings','All scanning runs locally. Scan summaries are stored in a local SQLite database when the platform driver is available. Scan only folders you choose; system permissions determine access. No telemetry or cloud synchronization is configured.');
