@@ -1,0 +1,77 @@
+name: Flutter CI
+
+on:
+  push:
+    branches: [arena/2825ffea-cleansweep]
+  pull_request:
+    branches: [main, arena/2825ffea-cleansweep]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Format, analyze, and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Flutter version
+        run: flutter --version
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Check Dart formatting
+        run: dart format --output=none --set-exit-if-changed .
+      - name: Analyze
+        run: flutter analyze
+      - name: Test
+        run: flutter test --reporter expanded
+
+  windows-build:
+    name: Windows desktop build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+      - name: Generate missing Windows platform runner
+        run: flutter create --platforms=windows .
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Build Windows
+        run: flutter build windows --release
+
+  android-build:
+    name: Android APK build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Generate missing Android platform runner
+        run: flutter create --platforms=android .
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Build APK
+        run: flutter build apk --release

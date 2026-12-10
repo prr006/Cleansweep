@@ -24,9 +24,21 @@ SQLite schema version 3 is initialized by `SafeOperations.openDatabase`:
 
 Fresh databases create version 3. Migration 1→2 creates the protection/quarantine/history tables without dropping `scans`; migration 2→3 adds `scans.status` with a `completed` default. Migration tests use temporary SQLite files and assert old scan rows persist. Schema upgrades are versioned; no migration intentionally clears existing records.
 
-## Quarantine recovery limits
+## Quarantine recovery states
 
-Reconciliation recognizes interrupted copy/move/restore states and verifies available copies without deleting either. Ambiguous/corrupt records remain flagged for review. It cannot reconstruct data if both original and quarantine copies are absent or damaged, and it does not automatically decide which of two valid copies to remove. OS Trash/Recycle Bin integration is not implemented. Never treat a `recovery_required`, `interrupted_*`, `*_corrupt`, `*_missing`, or invalid-metadata state as a completed cleanup.
+Every reconciliation rechecks all nonterminal records (all states except `restored` and `removed`), including earlier ambiguous states. It hashes available regular-file copies and never deletes either copy or chooses between two matching copies.
+
+- `quarantined`: stored copy verified; Restore may be offered after destination checks.
+- `interrupted_duplicate` / `restore_duplicate`: both copies match; neither is removed and manual comparison is required.
+- `source_changed_copy_verified`: quarantine copy matches, but source differs; retain both.
+- `failed_source_preserved`: original matches and no quarantine copy exists.
+- `interrupted_copy_corrupt` / `restore_copy_corrupt` / `quarantine_corrupt`: at least one stored copy is unverified; retain evidence and do not retry destructive steps.
+- `restore_target_unverified_source_safe`: stored copy verifies but original destination differs; no overwrite.
+- `quarantine_missing`, `quarantine_missing_source_available`: storage copy is absent; original may or may not verify. No recovery is claimed.
+- `recovery_required`, `invalid_metadata_or_inaccessible`: state/path is ambiguous, invalid, or inaccessible; manual recovery is required.
+- `restored` and `removed` are terminal operation outcomes and are not reprocessed.
+
+Reconciliation is observational and updates only SQLite state. It cannot reconstruct data if all usable copies are absent or damaged. OS Trash/Recycle Bin integration is not implemented. Never treat a missing/corrupt/ambiguous state as a successful restore.
 
 ## Windows and platform limitations
 
@@ -36,9 +48,13 @@ No OS volume/capacity APIs, native trash integration, MediaStore/Files provider 
 
 GREEN remains heuristic, not proof of disposability: currently temporary-suffix files in recognized temporary/cache subtrees. This rule does not use age or size alone. Human review and the confirmation preview remain required. Filename/path safety rules can miss sensitive content.
 
+## CI and supported build jobs
+
+`.github/workflows/flutter.yml` uses the maintained `subosito/flutter-action@v2` on the stable channel. It defines separate format/analyze/test, Windows desktop, and Android APK jobs. The Windows and Android jobs generate the missing platform runner scaffolding in their isolated CI workspaces before building. A workflow file is not evidence of a successful run; see actual run status below and the commit checks in GitHub.
+
 ## Development and actual verification in this workspace
 
-Requires Flutter 3.27+ with its bundled Dart SDK and relevant platform toolchains.
+Requires Flutter 3.27+ with its bundled Dart SDK and relevant platform toolchains. Supported CI build targets currently are Windows desktop and Android APK only; other targets remain unverified.
 
 Commands attempted on 2026-12-10:
 
