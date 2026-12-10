@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          dart format --output=none --set-exit-if-changed --verbose lib test > format.log 2>&1
+          dart format --output=none --set-exit-if-changed lib test > format.log 2>&1
           result=$?
           cat format.log
           if [ "$result" -ne 0 ]; then
@@ -87,7 +87,7 @@ jobs:
           "Process architecture: $env:PROCESSOR_ARCHITECTURE"
           git --version
           "GIT_VERSION_EXIT_CODE=$LASTEXITCODE"
-          "Flutter cache path: $env:RUNNER_TEMP\\flutter-cache (cache disabled for this job)"
+          "Flutter cache disabled for this job."
       - uses: actions/checkout@v5
       - name: Install Flutter 3.35.7 (cache disabled for isolation)
         uses: subosito/flutter-action@v2.21.0
@@ -117,6 +117,19 @@ jobs:
           $result = $LASTEXITCODE
           Get-Content windows-build.log
           "WINDOWS_BUILD_EXIT_CODE=$result"
+          if ($result -ne 0) {
+            $bytes = [Text.Encoding]::UTF8.GetBytes((Get-Content windows-build.log -Raw))
+            $memory = [IO.MemoryStream]::new()
+            $gzip = [IO.Compression.GzipStream]::new($memory, [IO.Compression.CompressionMode]::Compress, $true)
+            $gzip.Write($bytes, 0, $bytes.Length)
+            $gzip.Dispose()
+            $encoded = [Convert]::ToBase64String($memory.ToArray())
+            $memory.Dispose()
+            for ($i = 0; $i -lt $encoded.Length; $i += 1000) {
+              $end = [Math]::Min($i + 1000, $encoded.Length)
+              Write-Output "::error title=WINDOWS_BUILD_LOG_$i::$($encoded.Substring($i, $end - $i))"
+            }
+          }
           exit $result
       - name: Preserve Windows build log
         if: always()
