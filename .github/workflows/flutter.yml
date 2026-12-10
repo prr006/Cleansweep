@@ -98,6 +98,7 @@ jobs:
             echo "::error title=EXACT_DART_PATCH_${i}::$chunk"
             i=$((i + 1))
           done < <(printf '%s' "$encoded" | fold -w 120)
+          exit 1 # Temporary bridge: force annotation persistence while extracting the exact-SDK diff.
 
   windows-build:
     name: Windows desktop build
