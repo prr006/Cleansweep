@@ -2,8 +2,6 @@ group 'com.cleansweep.storage_volume_info'
 version '1.0-SNAPSHOT'
 
 apply plugin: 'com.android.library'
-apply plugin: 'kotlin-android'
-
 android {
     namespace 'com.cleansweep.storage_volume_info'
     compileSdkVersion 35
