@@ -112,7 +112,7 @@ void main() {
         () async {
       final denied = PlatformStorageInformationSource(
         platform: 'linux',
-        runProcess: (_, _) async =>
+        runProcess: (executable, arguments) async =>
             ProcessResult(1, 1, '', 'Permission denied'),
       );
       final unavailable = await denied.load();
@@ -121,7 +121,8 @@ void main() {
 
       final disconnected = PlatformStorageInformationSource(
         platform: 'windows',
-        runProcess: (_, _) async => ProcessResult(1, 1, '', 'Device not ready'),
+        runProcess: (executable, arguments) async =>
+            ProcessResult(1, 1, '', 'Device not ready'),
       );
       final missing = await disconnected.load();
       expect(missing.volumes, isEmpty);

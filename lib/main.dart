@@ -473,7 +473,7 @@ class _AppState extends State<CleanSweepApp> {
                 child: ListView.separated(
                   shrinkWrap: true,
                   itemCount: volumes.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
+                  separatorBuilder: (context, index) => const SizedBox(height: 14),
                   itemBuilder: (context, index) {
                     final volume = volumes[index];
                     final percent = volume.usagePercent;
