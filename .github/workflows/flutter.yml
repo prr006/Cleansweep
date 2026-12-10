@@ -33,6 +33,13 @@ jobs:
         run: dart format lib test
       - name: Check Dart formatting
         run: dart format --output=none --set-exit-if-changed .
+      - name: Emit formatter patch diagnostic
+        if: always()
+        shell: bash
+        run: |
+          git diff --binary -- lib test > /tmp/dart-format.patch
+          encoded=$(gzip -c /tmp/dart-format.patch | base64 -w0)
+          echo "::notice title=DART_FORMAT_PATCH_BASE64::$encoded"
       - name: Publish SDK-formatted source for synchronization
         if: always()
         uses: actions/upload-artifact@v4
@@ -43,7 +50,17 @@ jobs:
             test/
           if-no-files-found: error
       - name: Analyze
-        run: flutter analyze
+        shell: bash
+        run: |
+          set +e
+          flutter analyze > analyze.log 2>&1
+          result=$?
+          cat analyze.log
+          if [ "$result" -ne 0 ]; then
+            encoded=$(gzip -c analyze.log | base64 -w0)
+            echo "::error title=ANALYZE_OUTPUT_BASE64::$encoded"
+          fi
+          exit "$result"
       - name: Test
         run: flutter test --reporter expanded
 
@@ -90,6 +107,10 @@ jobs:
           flutter build apk --release > android-build.log 2>&1
           result=$?
           cat android-build.log
+          if [ "$result" -ne 0 ]; then
+            encoded=$(gzip -c android-build.log | base64 -w0)
+            echo "::error title=ANDROID_BUILD_LOG_BASE64::$encoded"
+          fi
           exit $result
       - name: Preserve APK build log
         if: always()
