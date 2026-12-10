@@ -20,8 +20,12 @@ class CleanupDiscovery {
     if (!Platform.isWindows) return false;
     try {
       final result = await Process.run('tasklist', ['/FI', 'IMAGENAME eq $name']);
-      return result.exitCode == 0 &&
-          result.stdout.toString().toLowerCase().contains(name.toLowerCase());
+      if (result.exitCode != 0) return true;
+      final output = result.stdout.toString().toLowerCase();
+      if (output.contains(name.toLowerCase())) return true;
+      if (output.contains('no tasks are running') ||
+          output.contains('no task is running')) return false;
+      return true;
     } on ProcessException {
       // Fail closed: callers treat an unobservable process as running.
       return true;
@@ -54,7 +58,14 @@ class CleanupDiscovery {
       final exists = await Directory(root.path).exists();
       if (!exists) continue;
       final browser = root.application == 'Google Chrome' || root.application == 'Microsoft Edge' || root.application == 'Brave' || root.application == 'Mozilla Firefox';
-      final running = browser ? await _isProcessRunning(_processFor(root.application)) : false;
+      var running = false;
+      if (browser) {
+        try {
+          running = await _isProcessRunning(_processFor(root.application));
+        } catch (_) {
+          running = true; // Detection failures must never authorize cleanup.
+        }
+      }
       final effective = browser ? _browserCacheSubpaths(root) : [root.path];
       for (final path in effective) {
         await _collect(path, root, findings, browserRunning: running);
@@ -77,6 +88,11 @@ class CleanupDiscovery {
       for (final entity in Directory(root.path).listSync(followLinks: false)) {
         if (entity is! Directory || FileSystemEntity.isLinkSync(entity.path)) continue;
         final profile = p.basename(entity.path);
+        if (root.application == 'Mozilla Firefox') {
+          // Firefox profile names are generated (for example, x7k2.default-release).
+          out.add(p.join(entity.path, 'cache2'));
+          continue;
+        }
         if (profile != 'Default' && !profile.startsWith('Profile ')) continue;
         for (final name in ['Cache', 'Code Cache', 'GPUCache']) {
           out.add(p.join(entity.path, name));

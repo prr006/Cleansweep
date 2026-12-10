@@ -25,7 +25,9 @@ void main() {
   test('browser cache candidates are review-only while process is running', () async {
     final temp = await Directory.systemTemp.createTemp('cs-browser-');
     addTearDown(() => temp.delete(recursive: true));
-    final cache = Directory('${temp.path}/Chrome/User Data/Default/Cache');
+    final cache = Directory(
+      '${temp.path}/Chrome/Google/Chrome/User Data/Default/Cache',
+    );
     await cache.create(recursive: true);
     await File('${cache.path}/entry').writeAsBytes([1, 2, 3]);
     final found = await CleanupDiscovery(environment: {
