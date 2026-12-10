@@ -38,12 +38,9 @@ jobs:
           result=$?
           cat format.log
           if [ "$result" -ne 0 ]; then
-            encoded=$(gzip -c format.log | base64 -w0)
-            i=0
-            while IFS= read -r chunk; do
-              echo "::error title=FORMAT_OUTPUT_${i}::$chunk"
-              i=$((i + 1))
-            done < <(printf '%s' "$encoded" | fold -w 180)
+            while IFS= read -r line; do
+              echo "::error title=FORMAT_OUTPUT::$line"
+            done < format.log
           fi
           exit "$result"
       - name: Preserve format diagnostics
@@ -95,7 +92,7 @@ jobs:
           "Flutter cache disabled for this job."
       - uses: actions/checkout@v5
       - name: Install Flutter 3.35.7 (cache disabled for isolation)
-        uses: subosito/flutter-action@v2.21.0
+        uses: subosito/flutter-action@v2.23.0
         with:
           channel: stable
           flutter-version: '3.35.7'
