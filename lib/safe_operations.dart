@@ -77,7 +77,7 @@ class SafeOperations {
 
   Future<String> _quarantineDirectory() async {
     if (_quarantineDirectoryOverride != null)
-      return p.normalize(p.absolute(_quarantineDirectoryOverride!));
+      return p.normalize(p.absolute(_quarantineDirectoryOverride));
     final support = await getApplicationSupportDirectory();
     return p.normalize(p.absolute(p.join(support.path, 'quarantine')));
   }
