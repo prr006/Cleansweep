@@ -44,7 +44,7 @@ jobs:
           while IFS= read -r chunk; do
             echo "::notice title=DART_FORMAT_PATCH_${i}::$chunk"
             i=$((i + 1))
-          done < <(printf '%s' "$encoded" | fold -w 3000)
+          done < <(printf '%s' "$encoded" | fold -w 1000)
       - name: Publish SDK-formatted source for synchronization
         if: always()
         uses: actions/upload-artifact@v5
@@ -67,7 +67,17 @@ jobs:
           fi
           exit "$result"
       - name: Test
-        run: flutter test --reporter expanded
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded > test.log 2>&1
+          result=$?
+          cat test.log
+          if [ "$result" -ne 0 ]; then
+            encoded=$(gzip -c test.log | base64 -w0)
+            echo "::error title=TEST_OUTPUT_BASE64::$encoded"
+          fi
+          exit "$result"
 
   windows-build:
     name: Windows desktop build
@@ -120,7 +130,7 @@ jobs:
             while IFS= read -r chunk; do
               echo "::error title=ANDROID_BUILD_LOG_${i}::$chunk"
               i=$((i + 1))
-            done < <(printf '%s' "$encoded" | fold -w 3000)
+            done < <(printf '%s' "$encoded" | fold -w 1000)
           fi
           exit $result
       - name: Preserve APK build log

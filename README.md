@@ -50,7 +50,7 @@ GREEN remains heuristic, not proof of disposability: currently temporary-suffix 
 
 ## CI and supported build jobs
 
-`.github/workflows/flutter.yml` uses the maintained `subosito/flutter-action@v2` on the stable channel. It defines separate format/analyze/test, Windows desktop, and Android APK jobs. The Windows and Android jobs generate the missing platform runner scaffolding in their isolated CI workspaces before building. A workflow file is not evidence of a successful run; see actual run status below and the commit checks in GitHub.
+`.github/workflows/flutter.yml` uses the maintained `subosito/flutter-action@v2` with Flutter 3.35.7 on the stable channel. It defines separate format/analyze/test, Windows desktop, and Android APK jobs. The Windows and Android jobs generate the missing platform runner scaffolding in their isolated CI workspaces before building. A workflow file is not evidence of a successful run; see actual run status below and the commit checks in GitHub.
 
 ## Development and actual verification in this workspace
 
