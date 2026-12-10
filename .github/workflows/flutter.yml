@@ -212,6 +212,9 @@ jobs:
             grep -Ei 'error|failed|exception|could not|not found|e: |^e:' android-build.log | head -n 30 | while IFS= read -r line; do
               echo "::error title=ANDROID_BUILD_DIAGNOSTIC::$line"
             done
+            tail -n 60 android-build.log | while IFS= read -r line; do
+              echo "::error title=ANDROID_BUILD_TAIL::$line"
+            done
           fi
           exit $result
       - name: Preserve APK build log
