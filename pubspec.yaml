@@ -14,6 +14,8 @@ dependencies:
   sqflite_common_ffi: ^2.3.4+4
   crypto: ^3.0.6
   intl: ^0.19.0
+  storage_volume_info:
+    path: packages/storage_volume_info
 dev_dependencies:
   flutter_test:
     sdk: flutter

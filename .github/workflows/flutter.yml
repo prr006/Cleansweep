@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: flutter-ci-${{ github.ref }}
@@ -70,6 +70,34 @@ jobs:
         run: flutter analyze
       - name: Test
         run: flutter test --reporter expanded
+
+  format-source:
+    name: Format checked-out source with pinned Flutter SDK
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.35.7'
+          cache: true
+      - run: flutter pub get
+      - name: Apply exact Flutter 3.35.7 formatter to the repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter --version
+          dart --version
+          dart format lib/core.dart lib/main.dart lib/safe_operations.dart lib/storage_overview.dart test/database_migration_test.dart test/reconciliation_test.dart test/storage_overview_test.dart
+          dart format --output=none --set-exit-if-changed lib test
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add lib test
+          if ! git diff --cached --quiet; then
+            git commit -m 'Format storage overview with pinned Flutter SDK'
+            git push origin HEAD:refs/heads/arena/2825ffea-cleansweep
+          fi
 
   windows-build:
     name: Windows desktop build

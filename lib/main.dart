@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart' as sq;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core.dart';
 import 'safe_operations.dart';
+import 'storage_overview.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,6 +32,11 @@ class _AppState extends State<CleanSweepApp> {
   List<List<FoundFile>> duplicateGroups = [];
   final Set<String> selectedCleanupPaths = {};
   List<Map<String, Object?>> manualProtectionRules = [];
+  final StorageInformationSource storageSource =
+      PlatformStorageInformationSource();
+  StorageOverview? storageOverview;
+  String? storageError;
+  bool storageLoading = false;
   final names = [
     'Dashboard',
     'Storage Analyzer',
@@ -61,6 +67,35 @@ class _AppState extends State<CleanSweepApp> {
     Icons.web,
     Icons.sports_esports,
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    refreshStorageOverview();
+  }
+
+  Future<void> refreshStorageOverview() async {
+    if (storageLoading) return;
+    setState(() {
+      storageLoading = true;
+      storageError = null;
+    });
+    try {
+      final result = await storageSource.load();
+      if (!mounted) return;
+      setState(() {
+        storageOverview = result;
+        storageError = result.message;
+        storageLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        storageError = 'Storage overview could not be loaded: $error';
+        storageLoading = false;
+      });
+    }
+  }
 
   Future<void> runScan() async {
     try {
@@ -317,6 +352,15 @@ class _AppState extends State<CleanSweepApp> {
         'Gaming Cleanup',
         'Launcher and game-library detection is not implemented. Game installs, saves, settings, screenshots, and recordings are never touched.',
       );
+    if ((page == 0 || page == 1) && scan == null) {
+      return ListView(
+        children: [
+          _storagePanel(),
+          const SizedBox(height: 12),
+          SizedBox(height: 360, child: _welcome()),
+        ],
+      );
+    }
     if (scan == null) return _welcome();
     if (page == 2) return _smartCleanup();
     if (page == 6) return _duplicates();
@@ -333,6 +377,7 @@ class _AppState extends State<CleanSweepApp> {
         .toList();
     return Column(
       children: [
+        if (page == 0 || page == 1) _storagePanel(),
         if (page == 0 || page == 1) _summary(),
         if (page == 0 || page == 2) _target(),
         Padding(
@@ -363,6 +408,140 @@ class _AppState extends State<CleanSweepApp> {
       ],
     );
   }
+
+  Widget _storagePanel() {
+    final overview = storageOverview;
+    final volumes = overview?.volumes ?? const <StorageVolume>[];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.storage, color: Color(0xff73e0bd)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Storage overview${overview == null ? '' : ' · ${overview.platform}'}',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Refresh storage information',
+                  onPressed: storageLoading ? null : refreshStorageOverview,
+                  icon: storageLoading
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            if (storageLoading && overview == null)
+              const LinearProgressIndicator(),
+            if (storageError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  storageError!,
+                  style: const TextStyle(color: Colors.white60),
+                ),
+              ),
+            if (overview != null && overview.hasCapacity) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 24,
+                runSpacing: 8,
+                children: [
+                  _capacitySummary('Total reported', overview.totalBytes),
+                  _capacitySummary('Used', overview.usedBytes),
+                  _capacitySummary('Available', overview.availableBytes),
+                ],
+              ),
+            ],
+            if (volumes.isNotEmpty) ...[
+              const Divider(height: 24),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: volumes.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 14),
+                  itemBuilder: (context, index) {
+                    final volume = volumes[index];
+                    final percent = volume.usagePercent;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                volume.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Text(
+                              percent == null ? 'Capacity unavailable' : '$percent% used',
+                              style: const TextStyle(color: Colors.white60),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        LinearProgressIndicator(
+                          value: percent == null ? null : percent / 100,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          volume.capacityAvailable
+                              ? '${formatBytes(volume.usedBytes!)} used · ${formatBytes(volume.availableBytes!)} free · ${formatBytes(volume.totalBytes!)} total${volume.fileSystem == null ? '' : ' · ${volume.fileSystem}'}'
+                              : volume.error ?? 'Capacity unavailable',
+                          style: const TextStyle(
+                            color: Colors.white54,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ] else if (overview != null && storageError == null)
+              const Padding(
+                padding: EdgeInsets.only(top: 10),
+                child: Text(
+                  'No accessible storage volumes were reported.',
+                  style: TextStyle(color: Colors.white60),
+                ),
+              ),
+            const Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: Text(
+                'Read-only capacity information for accessible volumes. This does not scan files or reveal inaccessible/private storage.',
+                style: TextStyle(color: Colors.white38, fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _capacitySummary(String label, int bytes) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+      Text(formatBytes(bytes), style: const TextStyle(fontWeight: FontWeight.w600)),
+    ],
+  );
 
   Widget _welcome() => Center(
         child: ConstrainedBox(
