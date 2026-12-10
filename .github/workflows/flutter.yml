@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Format, analyze, and test
+    name: Dart format check
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -50,46 +50,73 @@ jobs:
           name: format-diagnostics
           path: format.log
           if-no-files-found: ignore
+
+  analyze-test:
+    name: Flutter analysis and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.35.7'
+          cache: true
+      - name: Flutter version
+        run: flutter --version
+      - name: Resolve dependencies
+        run: flutter pub get
       - name: Analyze
-        shell: bash
-        run: |
-          set +e
-          flutter analyze > analyze.log 2>&1
-          result=$?
-          cat analyze.log
-          if [ "$result" -ne 0 ]; then
-            encoded=$(gzip -c analyze.log | base64 -w0)
-            echo "::error title=ANALYZE_OUTPUT_BASE64::$encoded"
-          fi
-          exit "$result"
+        run: flutter analyze
       - name: Test
+        run: flutter test --reporter expanded
+
+  format-reference:
+    name: Produce exact-SDK formatting patch for review
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.35.7'
+          cache: true
+      - name: Format temporary copies and emit patch (repository remains untouched)
         shell: bash
         run: |
-          set +e
-          flutter test --reporter expanded > test.log 2>&1
-          result=$?
-          cat test.log
-          if [ "$result" -ne 0 ]; then
-            encoded=$(gzip -c test.log | base64 -w0)
-            echo "::error title=TEST_OUTPUT_BASE64::$encoded"
-          fi
-          exit "$result"
+          set -euo pipefail
+          mkdir -p /tmp/dartfmt/lib /tmp/dartfmt/test
+          files=(lib/core.dart lib/main.dart lib/safe_operations.dart test/database_migration_test.dart test/reconciliation_test.dart)
+          for f in "${files[@]}"; do cp "$f" "/tmp/dartfmt/$f"; done
+          dart format /tmp/dartfmt/lib/core.dart /tmp/dartfmt/lib/main.dart /tmp/dartfmt/lib/safe_operations.dart /tmp/dartfmt/test/database_migration_test.dart /tmp/dartfmt/test/reconciliation_test.dart
+          : > /tmp/patch
+          for f in "${files[@]}"; do diff -u --label "a/$f" --label "b/$f" "$f" "/tmp/dartfmt/$f" >> /tmp/patch || [ "$?" -eq 1 ]; done
+          encoded=$(gzip -c /tmp/patch | base64 -w0)
+          i=0
+          while IFS= read -r chunk; do
+            echo "::notice title=EXACT_DART_PATCH_${i}::$chunk"
+            i=$((i + 1))
+          done < <(printf '%s' "$encoded" | fold -w 120)
 
   windows-build:
     name: Windows desktop build
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 45
     steps:
-      - name: Record Windows runner environment (non-secret fields only)
+      - name: Record Windows runner and toolchain inventory
         shell: pwsh
         run: |
-          '=== Windows runner diagnostics ==='
           Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture | Format-List
           "PowerShell: $($PSVersionTable.PSVersion)"
-          "Process architecture: $env:PROCESSOR_ARCHITECTURE"
+          "Architecture: $env:PROCESSOR_ARCHITECTURE"
           git --version
-          "GIT_VERSION_EXIT_CODE=$LASTEXITCODE"
-          "Flutter cache disabled for this job."
+          cmake --version
+          where.exe cmake
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          if (Test-Path $vswhere) { & $vswhere -all -products '*' -format json }
+          Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue | Format-List
+          Get-ChildItem Env: | Where-Object Name -Match '^(VS|VisualStudio|CMAKE|WindowsSDK)' | Sort-Object Name | Format-Table -AutoSize
       - uses: actions/checkout@v5
       - name: Install Flutter 3.35.7 (cache disabled for isolation)
         uses: subosito/flutter-action@v2
@@ -97,8 +124,13 @@ jobs:
           channel: stable
           flutter-version: '3.35.7'
           cache: false
-      - name: Flutter version
-        run: flutter --version
+      - name: Flutter version and doctor
+        shell: pwsh
+        run: |
+          flutter --version
+          "FLUTTER_VERSION_EXIT_CODE=$LASTEXITCODE"
+          flutter doctor -v
+          "FLUTTER_DOCTOR_EXIT_CODE=$LASTEXITCODE"
       - name: Enable Windows desktop
         run: flutter config --enable-windows-desktop
       - name: Generate missing Windows platform runner
@@ -107,52 +139,40 @@ jobs:
           if (-not (Test-Path 'windows/CMakeLists.txt')) {
             flutter create --platforms=windows .
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            Write-Host 'Windows platform runner already exists; generation skipped.'
           }
-      - name: Resolve dependencies
-        run: flutter pub get
-      - name: Build Windows
+      - name: Inspect pre-clean CMake state
         shell: pwsh
         run: |
-          $env:CMAKE_GENERATOR = 'Visual Studio 17 2022'
-          flutter build windows --release *> windows-build.log
-          $result = $LASTEXITCODE
-          Get-Content windows-build.log
-          "WINDOWS_BUILD_EXIT_CODE=$result"
-          if ($result -ne 0) {
-            $bytes = [Text.Encoding]::UTF8.GetBytes((Get-Content windows-build.log -Raw))
-            $memory = [IO.MemoryStream]::new()
-            $gzip = [IO.Compression.GzipStream]::new($memory, [IO.Compression.CompressionMode]::Compress, $true)
-            $gzip.Write($bytes, 0, $bytes.Length)
-            $gzip.Dispose()
-            $encoded = [Convert]::ToBase64String($memory.ToArray())
-            $memory.Dispose()
-            for ($i = 0; $i -lt $encoded.Length; $i += 1000) {
-              $end = [Math]::Min($i + 1000, $encoded.Length)
-              Write-Output "::error title=WINDOWS_BUILD_LOG_$i::$($encoded.Substring($i, $end - $i))"
-            }
+          Get-ChildItem -Path . -Filter CMakeCache.txt -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+            "CACHE_FILE=$($_.FullName)"
+            Select-String -Path $_.FullName -Pattern '^CMAKE_GENERATOR:'
           }
+      - name: Clean Flutter build output
+        run: flutter clean
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Build Windows verbose
+        shell: pwsh
+        run: |
+          flutter build windows --release -v *> windows-build-verbose.log
+          $result = $LASTEXITCODE
+          Get-Content windows-build-verbose.log
+          "WINDOWS_BUILD_EXIT_CODE=$result"
           exit $result
-      - name: Preserve Windows build log
+      - name: Preserve full Windows verbose build log
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: windows-build-log
-          path: windows-build.log
+          name: windows-build-verbose-log
+          path: windows-build-verbose.log
           if-no-files-found: ignore
-      - name: Collect safe Windows diagnostics on failure
-        if: failure()
-        shell: pwsh
-        run: |
-          '=== Failure diagnostics (credentials intentionally excluded) ==='
-          Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture | Format-List
-          "PowerShell: $($PSVersionTable.PSVersion)"
-          "Process architecture: $env:PROCESSOR_ARCHITECTURE"
-          git --version
-          "GIT_VERSION_EXIT_CODE=$LASTEXITCODE"
-          if (Get-Command flutter -ErrorAction SilentlyContinue) { flutter --version }
-          if (Test-Path 'windows/flutter/ephemeral') { Get-ChildItem 'windows/flutter/ephemeral' -Force | Select-Object Name,Length }
+      - name: Preserve Windows toolchain inventory
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-diagnostics
+          path: windows-build-verbose.log
+          if-no-files-found: ignore
 
   android-build:
     name: Android APK build
