@@ -1,73 +1,79 @@
 # CleanSweep
 
-CleanSweep is a local-first Flutter storage analyzer. This branch preserves the current dark Material 3 application and provides user-selected folder scanning, conservative classifications, streaming SHA-256 duplicate verification, local SQLite scan history, manual protected-path rules, and explicitly confirmed quarantine/restore for individual GREEN candidates.
+CleanSweep is a Windows-first Flutter storage analyzer and **manual**, reversible-first cleanup utility. It does not schedule cleanups, empty folders, terminate processes, change the registry, request elevation or upload scan results. Files are not expendable just because they are old, large or duplicated.
 
-## Verified functionality in source
+## Install and run on Windows
 
-- User-selected directory traversal, cancellation checks, entry-level error reporting, and no-follow listing for link entries.
-- Manual file/directory protection rules stored in SQLite; Smart Cleanup excludes protected descendants and automatic RED/UNKNOWN/YELLOW items.
-- The user selects GREEN candidates individually, sees a full path/size/category/classification/reason preview, and explicitly confirms a quarantine operation. No automatic or permanent deletion is exposed in the UI.
-- Quarantine copies to an app-managed directory with exclusive destination creation, verifies SHA-256, rechecks the source, and removes the source only after the copy is verified. Restore verifies the quarantine content and refuses destination conflicts. Existing copies are preserved when an operation is uncertain.
-- Quarantine history exposes incomplete and missing/corrupt-file states. A non-destructive reconciliation pass checks filesystem state and updates metadata; it never removes files.
-- Scan history records the selected folder, timestamp, file count, total bytes, inaccessible-entry count, and completion/cancellation status. Clearing it deletes summaries only.
+Use Windows 10/11 x64 as a standard user. For an existing CI build, open a successful **Flutter CI → Windows desktop build** run for a revision you trust. Download `CleanSweep-Windows-x64`, extract the **whole** archive and launch `cleansweep.exe` alongside its DLLs and `data` directory. This is an unsigned portable build, not an installer. Some PCs need the Microsoft Visual C++ 2015–2022 x64 runtime. Do not bypass organizational security policies.
 
-These statements describe implementation, not a verified production build. Flutter tooling was unavailable in this workspace; exact command results appear below.
+To build instead, install Git, Flutter **3.35.7** stable (including its bundled Dart SDK), and Visual Studio 2022 with **Desktop development with C++**, CMake and a Windows SDK. Put `flutter\bin` on PATH. Enable Windows Developer Mode if the Flutter tooling needs plugin symlinks. In PowerShell, from a checkout of this revision:
 
-## Database schema and migrations
+```powershell
+flutter --version
+flutter doctor -v
+flutter config --enable-windows-desktop
+flutter pub get
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze
+flutter test
+if (!(Test-Path .\windows\CMakeLists.txt)) { flutter create --platforms=windows . }
+flutter pub get
+flutter run -d windows
+# Quit the debug session, then:
+flutter build windows --release
+.\build\windows\x64\runner\Release\cleansweep.exe
+```
 
-SQLite schema version 3 is initialized by `SafeOperations.openDatabase`:
+Runners are generated locally, not stored in this repository. Run checks before scaffolding, or use a disposable checkout to avoid unrelated generated files. Distribute the entire `Release` directory. CI runs the Dart format check, analysis and Flutter tests on Ubuntu, runs the file guard tests on Windows Server 2022, and builds Windows x64 and Android releases. A build or file-guard test is **not** a desktop GUI smoke test.
 
-- `scans`: folder, timestamp, file/byte/error totals, status.
-- `protected_paths`: manually protected file/directory paths.
-- `quarantine`: original/stored paths, byte count, SHA-256, timestamps, state.
-- `cleanup_history`: reserved operation-history table.
+## Using CleanSweep
 
-Fresh databases create version 3. Migration 1→2 creates the protection/quarantine/history tables without dropping `scans`; migration 2→3 adds `scans.status` with a `completed` default. Migration tests use temporary SQLite files and assert old scan rows persist. Schema upgrades are versioned; no migration intentionally clears existing records.
+1. **Dashboard** shows OS-reported capacity, used/free bytes and usage bars. Choose **Scan drive** on a lettered volume or **Scan a folder**. A scan replaces the current in-memory results, not your files. Cancel keeps partial results. Inspect **issues** for failures, then reconnect media or change scope and rescan.
+2. **Storage Analyzer** sorts by size. Filter categories, or search a path, extension or name and press Enter. Click a file to inspect metadata and protect it. **Large Files** defaults to 100 MiB; change this in Settings. **Academic Review** is informational.
+3. **Duplicate Finder** groups different paths by size and streaming SHA-256. Open a group to compare locations and protect important copies. Duplicate status does **not** make a file eligible for removal. Repeated bytes are an upper bound, not a guarantee of disk savings.
+4. **Protected Documents** adds file or folder rules. Descendants of a protected directory cannot be cleaned. Protect valuable nonstandard locations, especially redirected personal folders, before scanning.
+5. For dedicated cleanup use **Windows & Temp**, **Browser Cleanup**, **Development Cleanup** or **Gaming Cleanup**. Close the relevant apps and builds first. Each scan is explicit. **Smart Cleanup** shows eligible and review-only results. Select individual files, review the exact paths, classifications and sizes, then confirm quarantine. Changing category clears selection. Cancellation during cleanup stops **between** files; completed moves stay in quarantine.
+6. **Quarantine** verifies saved copies. Restore refuses conflicts and never intentionally overwrites an existing target. A separate, explicitly confirmed **Permanently remove** action destroys one verified quarantine copy, bypassing the Recycle Bin. This is irreversible. Check that you do not need the file first. No automatic retention expiry is configured.
+7. **Scan History** records the root, time, count, logical bytes, errors and completion/cancellation. Enable **Remember previous results** in Settings to save a read-only snapshot of up to the 1,000 largest files per subsequent scan. Click a summary to view it. Clearing scans also clears snapshots, not activity, rules, files or quarantine. **Activity Log** displays recent state transitions and UI operation failures.
 
-## Quarantine recovery states
+**Space accounting:** sizes are logical bytes, displayed in binary units. A quarantine move requires temporary free space for the copy. Moving between drives may shift usage; on the same volume it normally frees no space. Confirmed permanent removal releases the managed copy. Compression, sparse files, hard links and concurrent writes can change actual volume deltas. Refresh the dashboard for current capacity.
 
-Every reconciliation rechecks all nonterminal records (all states except `restored` and `removed`), including earlier ambiguous states. It hashes available regular-file copies and never deletes either copy or chooses between two matching copies.
+## Cleanup scope
 
-- `quarantined`: stored copy verified; Restore may be offered after destination checks.
-- `interrupted_duplicate` / `restore_duplicate`: both copies match; neither is removed and manual comparison is required.
-- `source_changed_copy_verified`: quarantine copy matches, but source differs; retain both.
-- `failed_source_preserved`: original matches and no quarantine copy exists.
-- `interrupted_copy_corrupt` / `restore_copy_corrupt` / `quarantine_corrupt`: at least one stored copy is unverified; retain evidence and do not retry destructive steps.
-- `restore_target_unverified_source_safe`: stored copy verifies but original destination differs; no overwrite.
-- `quarantine_missing`, `quarantine_missing_source_available`: storage copy is absent; original may or may not verify. No recovery is claimed.
-- `recovery_required`, `invalid_metadata_or_inaccessible`: state/path is ambiguous, invalid, or inaccessible; manual recovery is required.
-- `restored` and `removed` are terminal operation outcomes and are not reprocessed.
+| Source | Discovery and policy |
+| --- | --- |
+| Folder or drive | Conservative `.tmp`, `.temp` and `.dmp` candidates in cache directories and direct temp entries. Common project markers are checked before generic quarantine. Downloads, documents, academic material, credentials, browser profiles, system and development paths have explicit exclusions. |
+| Windows and user temp | Existing `SystemRoot\Temp`, `TEMP`, `TMP` and Local AppData Temp directories. Dedicated scans check direct, simple temporary names at least seven days old. A custom temp root not named Temp or Tmp is not automatically trusted. Windows can deny access; no elevation fallback. |
+| Applications and thumbnails | Local `CrashDumps` process dumps older than seven days. Dumps can contain sensitive memory. Explorer `thumbcache_` databases are **review only**; use the Windows Storage shortcut for OS-managed cleanup. |
+| Browsers | Enumerates existing Chrome, Edge and Brave Default/numbered profiles, then only Cache, GPUCache and Code Cache roots. Firefox profile `cache2` entries. Only recognized cache layouts qualify, never a whole profile, cookies, passwords or sessions. |
+| Development / Android | Gradle `modules-2` cached JAR/AAR downloads (not SDKs, projects or emulators), pip HTTP/cache entries, Conda package archives, npm content-addressed cache and VS Code cache. Clearing downloads can break offline builds. |
+| Gaming | Steam shader-cache entries and recognized Epic web-cache, Ubisoft and EA cache layouts. No games, libraries, saves or launcher profiles are removed as units. |
+| Possible leftovers | Dedicated application data folders without a matching installation hint are flagged for manual review. Portable installs can be missed. This is not a general uninstaller. |
+| Recycle Bin | Read-only Windows Shell inventory and an Explorer shortcut for native selection, confirmation and restore. Missing sizes are unknown. CleanSweep does not unlink `$I` / `$R` files, perform an indiscriminate empty operation or log actions performed outside the app. |
 
-Reconciliation is observational and updates only SQLite state. It cannot reconstruct data if all usable copies are absent or damaged. OS Trash/Recycle Bin integration is not implemented. Never treat a missing/corrupt/ambiguous state as a successful restore.
+Discovery uses existing data roots, profile enumeration, user and machine uninstall registry hints, PATH application names and Steam's registered install path. It honors `PIP_CACHE_DIR`, `CONDA_ROOT`, `GRADLE_USER_HOME`, `NPM_CONFIG_CACHE` and `STEAM_PATH`. It does not parse every tool's configuration, other user accounts, policy overrides, relocated browser profiles or additional Steam libraries. Unknown/mismatched cache entries are for review. A missing/running process inventory cannot authorize dedicated app-cache cleanup; close the app and scan again. Process names cannot identify every fork, background service or active game.
 
-## Windows and platform limitations
+## Architecture and safety
 
-The Windows desktop build is verified in CI on `windows-2022` with Visual Studio 2022. The read-only storage overview queries volumes exposed by Windows `Get-Volume`; access failures are shown as unavailable. Linux and macOS capacity queries use mounted-filesystem output from `df`; the Linux output includes its reported filesystem type, while macOS filesystem type is left unavailable. The Linux/macOS application builds are not currently part of CI.
+- `lib/main.dart`, `results_browser.dart`, `cleanup_panel.dart`: Material 3 desktop shell, lazy result lists and explicit selection/confirmation. No deletion by category, wildcard or directory tree.
+- `core.dart`: asynchronous, no-follow directory walk with per-directory error recovery, safety engine, preview model and cancellable streaming SHA-256. Scans retain metadata in RAM. Very large scans, sorting, filtering and hashing can still consume considerable resources.
+- `storage_overview.dart`: read-only Windows PowerShell `Get-Volume`, Unix `df`, and the local `packages/storage_volume_info` Android/iOS method channel. Unlettered volumes can provide capacity without a scan action. Volume totals describe reported mounts, not necessarily unique physical disks.
+- `cleanup_discovery.dart` and `windows_apps.dart`: allowlisted cache patterns, installation hints, process checks via `tasklist`, and Shell inventory. Windows PowerShell and access to the relevant OS services are needed. No command is composed from a selected filename.
+- `file_guard.dart`: Dart FFI to kernel32. Rejects non-local Windows syntax, alternate stream paths, short aliases and reparse points. Expands short environment temp roots before enumeration. `CopyFileW` uses fail-if-exists in an isolate. Final removal opens an exclusive handle, checks attributes, link count and stream information, hashes that handle and requests disposition on that same handle only after validation. Unsupported filesystems, extra streams, hard links, locks and permissions can prevent completion. Prefer local NTFS.
+- `safe_operations.dart`: SQLite schema v4 in application support storage. Earlier `scans`, `protected_paths`, `quarantine` and `cleanup_history` records are retained; v4 adds `snapshots`, `preferences`, an index and audit triggers. Summary and snapshot writes are transactional. State transitions and their audit rows commit together. The DB, paths and managed `quarantine` folder are local, **not encrypted by CleanSweep**. Keep them private. Do not move or uninstall the support directory while recovery is pending.
 
-Android capacity is obtained from `StatFs` for app-private and app-specific external-storage directories returned by the platform. It does not request broad storage permissions and does not claim to enumerate inaccessible storage. iOS reports the FileManager capacity for the app container's filesystem only. Document-picker selections are not yet used as additional volume probes, and iOS builds are not currently part of CI. Platform-reported volume lists and capacities can change as mounts or removable media disconnect; unavailable values are reported rather than inferred.
+Quarantine verifies scan metadata, scope and eligibility, writes a `moving` record, copies exclusively, checks both SHA-256 digests and source metadata, and rechecks protection immediately before removal. Restore uses `restoring`, verifies the copy and destination, and restores the modified time before removing the managed copy. Quarantine is not a backup. Multi-file operations are independent, not all-or-nothing.
 
-Storage queries read OS volume metadata only. They do not traverse directories or follow symlinks. The scanner and operation guard reject links that Dart reports as symbolic links. Dart's path-based APIs do **not** provide complete protection against hostile concurrent path replacement; junctions/reparse points may not be consistently exposed as links, and native handle-relative Windows APIs would be needed for a complete guarantee. Locked files and permission-denied paths are reported as failures; they are not forcibly removed.
+Opening Quarantine reconciles interrupted records without deleting evidence. A verified stored-only copy can become `quarantined`. Duplicate, changed, corrupt, missing, inaccessible and unknown states require manual attention; preserve both locations and consult backups. Only `restored` and `removed` are terminal. Database and filesystem changes cannot be a single atomic transaction. A crash after unlink but before the database commit may leave an ambiguous record. No recovery can recreate missing bytes.
 
-No OS volume/capacity APIs, native trash integration, MediaStore/Files provider integration, browser/game cleanup, OCR, or filesystem-wide scanning are implemented. Mobile access remains limited to picker grants and platform sandbox rules. Some mobile document providers do not expose ordinary file paths, so they may not work with the current path-based scanner/quarantine.
+Safety rules are heuristics, not proof of file contents. Review every selection. Avoid hostile or rapidly changing trees; path checks cannot exclude every concurrent ancestor replacement, same-size/time substitution, or process restart. Owner checks apply to dedicated cache scans, not arbitrary user-selected files. On non-Windows targets copy/delete uses Dart path APIs with weaker race protection. Never grant administrative rights to force cleanup of a denied file.
 
-GREEN remains heuristic, not proof of disposability: currently temporary-suffix files in recognized temporary/cache subtrees. This rule does not use age or size alone. Human review and the confirmation preview remain required. Filename/path safety rules can miss sensitive content.
+## Dependencies, tests and other platforms
 
-## CI and supported build jobs
+`pubspec.yaml` declares Flutter, file_picker, path/path_provider, crypto, ffi, sqflite and sqflite_common_ffi, intl and the local volume plugin. Tests use flutter_test and disposable synthetic files, SQLite databases, mocked platform responses and a confirmation widget harness. Use `dart format lib test` to apply formatting. For release validation, additionally smoke-test the actual Windows UI with a disposable directory, verify cancel/restore/conflict handling and check volumes under a standard account.
 
-`.github/workflows/flutter.yml` uses the maintained `subosito/flutter-action@v2` with Flutter 3.35.7 on the stable channel. It defines separate format/analyze/test, Windows desktop, and Android APK jobs. The Windows and Android jobs generate the missing platform runner scaffolding in their isolated CI workspaces before building. A workflow file is not evidence of a successful run; see actual run status below and the commit checks in GitHub.
+Android support is retained for the existing picker, sandbox-accessible files and `StatFs` capacity. With the Android SDK and JDK 17 installed, in a fresh checkout run `flutter create --platforms=android .`, `flutter pub get`, and `flutter build apk --release`. No broad storage permission is requested. iOS capacity is limited to the app container filesystem. Some mobile providers do not return ordinary paths. Linux, macOS and iOS releases are not part of CI. Windows-specific tools are not available on those platforms.
 
-## Development and actual verification in this workspace
+### Recorded verification
 
-Requires Flutter 3.27+ with its bundled Dart SDK and relevant platform toolchains. Supported CI build targets currently are Windows desktop and Android APK only; other targets remain unverified.
-
-Commands attempted on 2026-12-10:
-
-- `flutter pub get` — **not run**: shell reported `flutter: command not found`.
-- `flutter analyze` — **not run**: shell reported `flutter: command not found`.
-- `flutter test` — **not run**: shell reported `flutter: command not found`.
-- `flutter build windows` — **not run**: shell reported `flutter: command not found`.
-- `flutter build apk` — **not run**: shell reported `flutter: command not found`.
-
-Tests have been added for scanner/classifier behavior, streaming hash/duplicates, SQLite initialization and migrations, quarantine/restore, copy conflicts, integrity failures, manual protection, path boundaries, and recovery states. They must be run in a Flutter-equipped CI/development environment before release. No successful compilation, analyzer, test, or platform build is claimed.
-
-All scan and quarantine metadata remains local. The app stores no file contents in SQLite, uses no telemetry, account, external AI, or cloud upload.
+[Flutter CI run 49139262026](https://github.com/prr006/Cleansweep/actions/runs/49139262026) for `cfeef39` passed dependency resolution, format, analysis, the Ubuntu test suite (60 passed, one Windows-only skip), Windows guard tests (3 passed), Windows x64 release and Android release builds. The Windows artifact is attached to that run subject to GitHub's retention and access policies. No interactive Windows launch, real cache cleanup, or Android device test is claimed.
