@@ -53,13 +53,7 @@ Future<bool> _busy(_CacheRoot root, ProcessProbe probe) async {
 }
 
 bool _eligible(_CacheRoot root, String path, DateTime modified) {
-  // Crash dump names include the process suffix, not an executable payload.
-  final checkedPath = root.application == 'Windows Error Reporting'
-      ? path.replaceFirst(
-          RegExp(r'\.exe(?=\.\d+\.dmp$)', caseSensitive: false), '')
-      : path;
-  final safety =
-      SafetyEngine.classify(checkedPath, modified, dedicatedCache: true);
+  final safety = SafetyEngine.classify(path, modified, dedicatedCache: true);
   if (safety != Safety.unknown || root.pattern.isEmpty) return false;
   final relative = p.relative(path, from: root.path).replaceAll(r'\', '/');
   if (root.area == Area.temporary &&
@@ -106,6 +100,14 @@ class CleanupDiscovery {
     final local = env['LOCALAPPDATA'] ?? p.join(home, 'AppData', 'Local');
     final roaming = env['APPDATA'] ?? p.join(home, 'AppData', 'Roaming');
     final win = env['SystemRoot'];
+    final tempFolders = {p.join(local, 'Temp')};
+    for (final path in [env['TEMP'], env['TMP']].whereType<String>()) {
+      try {
+        tempFolders.add(expandedDirectory(path));
+      } on FileSystemException catch (e) {
+        onIssue?.call(ScanIssue(path, e.message));
+      }
+    }
     final programs = env['PROGRAMFILES(X86)'];
     final steam = env['STEAM_PATH'] ?? installations?.steam;
     const dev = Area.development, game = Area.gaming, temp = Area.temporary;
@@ -114,8 +116,7 @@ class CleanupDiscovery {
         _CacheRoot(temp, 'Windows temporary', p.join(win, 'Temp'), 'Windows',
             '', _temp,
             shallow: true),
-      for (final folder in {env['TEMP'], env['TMP'], p.join(local, 'Temp')}
-          .whereType<String>())
+      for (final folder in tempFolders)
         if (['temp', 'tmp'].contains(p.basename(folder).toLowerCase()))
           _CacheRoot(temp, 'User temporary', folder, 'User temp', '', _temp,
               shallow: true),

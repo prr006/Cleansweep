@@ -143,3 +143,25 @@ Future<void> removeVerified(
     calloc.free(words);
   }
 }
+
+/// TEMP often contains a DOS short name. Resolve an existing environment
+/// directory before discovery so path-based protections see the long spelling.
+/// Never use this to rewrite a requested deletion target.
+String expandedDirectory(String path) {
+  if (!Platform.isWindows || !path.contains('~')) return path;
+  final expand = _kernel.lookupFunction<
+      Uint32 Function(Pointer<Utf16>, Pointer<Utf16>, Uint32),
+      int Function(Pointer<Utf16>, Pointer<Utf16>, int)>('GetLongPathNameW');
+  final input = path.toNativeUtf16();
+  const capacity = 32768;
+  final output = calloc<Uint16>(capacity);
+  try {
+    final length = expand(input, output.cast<Utf16>(), capacity);
+    if (length == 0 || length >= capacity)
+      throw FileSystemException('Cannot resolve directory alias', path);
+    return output.cast<Utf16>().toDartString(length: length);
+  } finally {
+    malloc.free(input);
+    calloc.free(output);
+  }
+}

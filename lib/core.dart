@@ -53,49 +53,42 @@ class SafetyEngine {
     r'semester|\b[1-4]-[12]\b|notes|assignment|question.?paper|lab.?manual|practical|study.?material|jntu|previous.?paper|mid.?exam|external.?exam|reference.?book|lecture.?notes|subject.?material',
     caseSensitive: false,
   );
-  static final _knownCachePath = RegExp(
-    r'(^|[\\/])((\.gradle[\\/]caches)|(\.cache)|(cache)|(caches)|(tmp)|(temp)|(\_\_pycache\_\_))[\\/]',
-    caseSensitive: false,
-  );
-  static final _temporarySuffix = RegExp(
-    r'\.(tmp|temp|dmp)$',
-    caseSensitive: false,
-  );
+  static final _developer = RegExp(
+      r'(^|[\\/])((android[\\/]sdk)|\.android|venv|\.venv|conda|anaconda)([\\/]|$)');
+  static final _documents =
+      RegExp(r'\.(pdf|docx?|odt|rtf|pptx?|xlsx?|csv|zip|rar|7z)$');
+  static final _sensitive = RegExp(
+      r'(^|[\\/])(downloads?|documents|desktop|pictures|videos|music|onedrive[^\\/]*|projects?|src|source|saved games|saves|config|settings|sessions?|cookies|login data|passwords?|programdata|system32|syswow64|winsxs|system volume information|\$recycle\.bin|quarantine|\.ssh|\.vscode|\.idea)([\\/]|$)'
+      r'|[.](pdf|docx?|txt|md|json|ini|yaml|xml|pem|key|pfx|db|sqlite|dart|py|java|js|ts|cs|cpp|c|h|ps1|bat|exe|dll|sys|jpg|png)([.]|$)'
+      r'|(^|[\\/])windows[\\/](?!temp[\\/])');
+  static final _appData = RegExp(
+      r'(^|[\\/])(user data|profiles?|program files( \(x86\))?|appdata[\\/](roaming|local[\\/](?!temp[\\/]))|\.gradle|steamapps|mozilla|bravesoftware|epicgameslauncher|ubisoft game launcher)');
+  static final _tempEntry = RegExp(r'(^|[\\/])(temp|tmp)[\\/][^\\/]+$');
+  static final _cacheEntry =
+      RegExp(r'(^|[\\/])(\.cache[\\/]|caches?[\\/][^\\/]+$)');
+  static final _temporarySuffix = RegExp(r'\.(tmp|temp|dmp)$');
 
   static Safety classify(String path, DateTime modified,
       {bool dedicatedCache = false}) {
-    final lower = path.toLowerCase();
-    if (_protected.hasMatch(lower)) return Safety.red;
-    if (lower.contains('node_modules') ||
+    final lower = dedicatedCache
+        ? path.toLowerCase().replaceFirst(RegExp(r'\.exe(?=\.\d+\.dmp$)'), '')
+        : path.toLowerCase();
+    if (_protected.hasMatch(lower) ||
+        lower.contains('node_modules') ||
         lower.contains('.git') ||
-        RegExp(
-          r'(^|[\\/])((android[\\/]sdk)|\.android|venv|\.venv|conda|anaconda)([\\/]|$)',
-          caseSensitive: false,
-        ).hasMatch(lower)) {
-      return Safety.red;
-    }
+        _developer.hasMatch(lower)) return Safety.red;
     if (_academic.hasMatch(lower) ||
-        RegExp(
-          r'\.(pdf|docx?|odt|rtf|pptx?|xlsx?|csv|zip|rar|7z)$',
-          caseSensitive: false,
-        ).hasMatch(lower)) return Safety.yellow;
-    if (RegExp(r'(^|[\\/])(downloads?|documents|desktop|pictures|videos|music|onedrive[^\\/]*|projects?|src|source|saved games|saves|config|settings|sessions?|cookies|login data|passwords?|programdata|system32|syswow64|winsxs|system volume information|\$recycle\.bin|quarantine|\.ssh|\.vscode|\.idea)([\\/]|$)|[.](pdf|docx?|txt|md|json|ini|yaml|xml|pem|key|pfx|db|sqlite|dart|py|java|js|ts|cs|cpp|c|h|ps1|bat|exe|dll|sys|jpg|png)([.]|$)')
-            .hasMatch(lower) ||
-        RegExp(r'(^|[\\/])windows[\\/](?!temp[\\/])').hasMatch(lower))
-      return Safety.yellow;
+        _documents.hasMatch(lower) ||
+        _sensitive.hasMatch(lower)) return Safety.yellow;
+    // A dedicated scan must still match a specific allowlisted cache layout.
     if (dedicatedCache) return Safety.unknown;
-    // Generic scans must not bypass owner checks in dedicated discovery.
-    if (RegExp(
-            r'(^|[\\/])(user data|profiles?|program files( \(x86\))?|appdata[\\/](roaming|local[\\/](?!temp[\\/]))|\.gradle|steamapps|mozilla|bravesoftware|epicgameslauncher|ubisoft game launcher)([\\/]|$)?')
-        .hasMatch(lower)) return Safety.yellow;
-    if (RegExp(r'(^|[\\/])(temp|tmp)[\\/][^\\/]+$').hasMatch(lower) &&
-        DateTime.now().difference(modified).inDays < 7) return Safety.yellow;
-    if (_knownCachePath.hasMatch(path) &&
-        _temporarySuffix.hasMatch(lower) &&
-        RegExp(r'(^|[\\/])([.]cache|cache|caches|temp|tmp)[\\/][^\\/]+$',
-                caseSensitive: false)
-            .hasMatch(path)) return Safety.green;
-    return Safety.unknown;
+    if (_appData.hasMatch(lower)) return Safety.yellow;
+    if (!_temporarySuffix.hasMatch(lower)) return Safety.unknown;
+    if (_tempEntry.hasMatch(lower))
+      return DateTime.now().difference(modified).inDays >= 7
+          ? Safety.green
+          : Safety.yellow;
+    return _cacheEntry.hasMatch(lower) ? Safety.green : Safety.unknown;
   }
 
   static String reason(String path, Safety safety) => switch (safety) {
@@ -208,10 +201,16 @@ Future<String> digest(File file, {bool Function()? cancelled}) async =>
 Future<List<List<FoundFile>>> findDuplicates(
   Iterable<FoundFile> files, {
   bool Function()? cancelled,
+  void Function(int checked, int skipped)? onProgress,
 }) async {
+  var checked = 0, skipped = 0;
   final seen = <String>{};
   final sizeGroups = <int, List<FoundFile>>{};
   for (final f in files) {
+    if (seen.length % 2000 == 0) {
+      await Future<void>.delayed(Duration.zero);
+      if (cancelled?.call() ?? false) throw const ScanCancelled();
+    }
     if (!seen.add(p.canonicalize(f.path))) continue;
     sizeGroups.putIfAbsent(f.size, () => []).add(f);
   }
@@ -226,16 +225,25 @@ Future<List<List<FoundFile>>> findDuplicates(
             s.type == FileSystemEntityType.file &&
             s.size == f.size &&
             s.modified == f.modified;
-        if (!matches(await f.file.stat())) continue;
+        if (!matches(await f.file.stat())) {
+          skipped++;
+          continue;
+        }
         final hash = await digest(f.file, cancelled: cancelled);
         if (matches(await f.file.stat()))
           hashes.putIfAbsent(hash, () => []).add(f);
+        else
+          skipped++;
       } on FileSystemException {
-        /* inaccessible files cannot be verified */
+        skipped++;
+      } finally {
+        checked++;
+        if (checked % 100 == 0) onProgress?.call(checked, skipped);
       }
     }
     duplicates.addAll(hashes.values.where((g) => g.length > 1));
   }
+  onProgress?.call(checked, skipped);
   return duplicates;
 }
 

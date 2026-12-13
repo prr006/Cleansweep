@@ -19,7 +19,8 @@ void main() {
     }
   });
   test('a changed hash or failed last guard retains the exact file', () async {
-    final temp = await Directory.systemTemp.createTemp('cs-check-');
+    final temp = await Directory(expandedDirectory(Directory.systemTemp.path))
+        .createTemp('cs-check-');
     addTearDown(() => temp.delete(recursive: true));
     final f = await File(p.join(temp.path, 'sample.tmp')).writeAsString('abc');
     final hash = await digest(f);
@@ -37,7 +38,8 @@ void main() {
   test(
       'Windows exclusive copy rejects conflicts; locked source cannot be removed',
       () async {
-    final temp = await Directory.systemTemp.createTemp('cs-win-');
+    final temp = await Directory(expandedDirectory(Directory.systemTemp.path))
+        .createTemp('cs-win-');
     addTearDown(() => temp.delete(recursive: true));
     final f =
         await File(p.join(temp.path, 'sample.tmp')).writeAsString('synthetic');

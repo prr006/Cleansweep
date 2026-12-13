@@ -84,8 +84,9 @@ jobs:
           flutter test --reporter expanded > test.log 2>&1
           result=$?
           cat test.log
+          echo "::notice title=Flutter test summary::$(tail -n 1 test.log)"
           if [ "$result" -ne 0 ]; then
-            while IFS= read -r line; do echo "::error title=TEST_DIAGNOSTIC::$line"; done < test.log
+            grep -Ei '\[E\]|expected:|actual:|error:|exception|failed|^  [^ ]|^All tests' test.log | head -n 10 | while IFS= read -r line; do echo "::error title=TEST_DIAGNOSTIC::$line"; done
           fi
           exit "$result"
 
@@ -153,6 +154,7 @@ jobs:
         run: |
           flutter test test/file_guard_test.dart --reporter expanded *> guard.log
           $result = $LASTEXITCODE
+          Write-Output "::notice title=Windows test summary::$(Get-Content guard.log -Tail 1)"
           Get-Content guard.log | ForEach-Object {
             if ($result -ne 0) { Write-Output "::error title=GUARD_TEST::$_" }
           }
@@ -166,6 +168,12 @@ jobs:
           "WINDOWS_BUILD_EXIT_CODE=$result"
           Set-Content windows-build-exit-code.txt $result
           exit $result
+      - name: Preserve portable Windows release
+        uses: actions/upload-artifact@v5
+        with:
+          name: CleanSweep-Windows-x64
+          path: build/windows/x64/runner/Release/
+          if-no-files-found: error
       - name: Surface CMake command and generator from verbose log
         if: always()
         shell: pwsh

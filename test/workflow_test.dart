@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:cleansweep/windows_apps.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cleansweep/core.dart';
 import 'package:cleansweep/cleanup_discovery.dart';
@@ -114,5 +115,66 @@ void main() {
     expect(await findDuplicates([...files, ...files]), isEmpty);
     await expectLater(
         digest(a, cancelled: () => true), throwsA(isA<ScanCancelled>()));
+  });
+  test(
+      'discovery respects redirected roots, temp age, layouts and leftover status',
+      () async {
+    final old = await make('local/Temp/scratch.tmp');
+    await old.setLastModified(DateTime(2000));
+    await make('local/Temp/today.tmp');
+    await make('local/Temp/PAN_card.tmp');
+    await make('local/Microsoft/Windows/Explorer/thumbcache_32.db');
+    await make('local/Microsoft/Windows/Explorer/iconcache_32.db');
+    await make(
+        'gradle/caches/modules-2/files-2.1/org.example/demo/1.0/${'a' * 40}/demo.aar');
+    await make('npm/_cacache/content-v2/sha512/ab/cd/${'f' * 124}');
+    await make(
+        'launcher/steamapps/shadercache/150/shader/0123456789abcdef.bin');
+    await make('launcher/steamapps/common/Game/saves/data.bin');
+    final discover = CleanupDiscovery(environment: {
+      'USERPROFILE': temp.path,
+      'LOCALAPPDATA': p.join(temp.path, 'local'),
+      'GRADLE_USER_HOME': p.join(temp.path, 'gradle'),
+      'NPM_CONFIG_CACHE': p.join(temp.path, 'npm')
+    }, isProcessRunning: (_) async => false);
+    final installed = WindowsApps(
+        'Android Studio\nNode.js\nSteam', p.join(temp.path, 'launcher'));
+    final found =
+        await discover.discover(windowsOnly: false, installations: installed);
+    expect(found, hasLength(7));
+    expect(
+        found.where((f) => f.safeNow).map((f) => f.name),
+        unorderedEquals(
+            ['scratch.tmp', 'demo.aar', 'f' * 124, '0123456789abcdef.bin']));
+    final leftovers = await discover.discover(
+        windowsOnly: false,
+        area: Area.development,
+        installations: WindowsApps('Other', null));
+    expect(leftovers, hasLength(2));
+    expect(leftovers.every((f) => !f.safeNow && f.reason.contains('leftover')),
+        isTrue);
+  });
+  test('temporary suffix cannot override a development project marker',
+      () async {
+    await make('repo/.git/HEAD');
+    final f = await make('repo/.cache/sample.tmp');
+    final scan = await Scanner.scan(f.parent.path);
+    await expectLater(
+        ops.quarantine(scan.files, confirmed: true), throwsStateError);
+    expect(await f.exists(), isTrue);
+  });
+  test(
+      'v3 summaries and manual rules survive v4 upgrade without invented file snapshots',
+      () async {
+    await db.close();
+    final legacy = p.join(temp.path, 'legacy.db');
+    db = await SafeOperations.openDatabase(databasePath: legacy, version: 3);
+    await db.insert('scans', {'root': 'fixture', 'files': 1});
+    await SafeOperations(db, temp.path).protectPath(temp.path, directory: true);
+    await db.close();
+    db = await SafeOperations.openDatabase(databasePath: legacy);
+    expect((await db.query('scans')).single['root'], 'fixture');
+    expect((await db.query('protected_paths')).single['path'], temp.path);
+    expect(await db.query('snapshots'), isEmpty);
   });
 }
