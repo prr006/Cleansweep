@@ -16,12 +16,12 @@ void main() {
   String dbPath() => '${sandbox.path}/cleansweep.sqlite';
 
   test(
-    'fresh database creates v3 schema and persists protection/quarantine rows',
+    'fresh database creates v4 schema and persists protection/quarantine rows',
     () async {
       final db = await SafeOperations.openDatabase(databasePath: dbPath());
       try {
         final version = await db.getVersion();
-        expect(version, 3);
+        expect(version, SafeOperations.schemaVersion);
         final tables = await db.rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table'",
         );

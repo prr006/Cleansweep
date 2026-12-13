@@ -1,141 +1,316 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'core.dart';
+import 'file_guard.dart';
 
-/// Conservative Windows cache discovery. It reports only regular files under
-/// explicitly documented cache roots, never deletes directories, and refuses
-/// browser cache candidates while the owning browser process is running.
-/// Candidates remain subject to the existing preview + quarantine workflow.
-class CleanupDiscovery {
-  CleanupDiscovery({
-    Map<String, String>? environment,
-    Future<bool> Function(String processName)? isProcessRunning,
-  })  : _environment = environment ?? Platform.environment,
-        _isProcessRunning = isProcessRunning ?? _windowsProcessRunning;
+enum Area { temporary, browser, development, gaming }
 
-  final Map<String, String> _environment;
-  final Future<bool> Function(String processName) _isProcessRunning;
-
-  static Future<bool> _windowsProcessRunning(String name) async {
-    if (!Platform.isWindows) return false;
-    try {
-      final result = await Process.run('tasklist', ['/FI', 'IMAGENAME eq $name']);
-      if (result.exitCode != 0) return true;
-      final output = result.stdout.toString().toLowerCase();
-      if (output.contains(name.toLowerCase())) return true;
-      if (output.contains('no tasks are running') ||
-          output.contains('no task is running')) return false;
-      return true;
-    } on ProcessException {
-      // Fail closed: callers treat an unobservable process as running.
-      return true;
-    }
-  }
-
-  Future<List<CleanupFinding>> discover({bool windowsOnly = true}) async {
-    if (windowsOnly && !Platform.isWindows) return const [];
-    final home = _environment['USERPROFILE'] ?? _environment['HOME'];
-    if (home == null || home.isEmpty) return const [];
-    final local = _environment['LOCALAPPDATA'] ?? p.join(home, 'AppData', 'Local');
-    final roaming = _environment['APPDATA'] ?? p.join(home, 'AppData', 'Roaming');
-    final roots = <_CacheRoot>[
-      _CacheRoot('Python pip', p.join(local, 'pip', 'Cache'), 'Python', 'Verified pip HTTP/wheel cache location; environments and projects are excluded.'),
-      _CacheRoot('Conda packages', p.join(home, 'miniconda3', 'pkgs'), 'Conda', 'Package cache location only; environments are excluded.'),
-      _CacheRoot('Gradle cache', p.join(home, '.gradle', 'caches'), 'Android / Gradle', 'Gradle cache tree; SDKs, projects, and build outputs outside this path are excluded.'),
-      _CacheRoot('npm cache', p.join(local, 'npm-cache'), 'Node.js / npm', 'npm cache location; node_modules and projects are excluded.'),
-      _CacheRoot('VS Code cache', p.join(roaming, 'Code', 'Cache'), 'Visual Studio Code', 'Dedicated cache location; settings, extensions, and user data are excluded.'),
-      _CacheRoot('Chrome cache', p.join(local, 'Google', 'Chrome', 'User Data'), 'Google Chrome', 'Only profile Cache/Code Cache/GPUCache descendants are considered.'),
-      _CacheRoot('Edge cache', p.join(local, 'Microsoft', 'Edge', 'User Data'), 'Microsoft Edge', 'Only profile Cache/Code Cache/GPUCache descendants are considered.'),
-      _CacheRoot('Brave cache', p.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data'), 'Brave', 'Only profile Cache/Code Cache/GPUCache descendants are considered.'),
-      _CacheRoot('Firefox cache', p.join(local, 'Mozilla', 'Firefox', 'Profiles'), 'Mozilla Firefox', 'Only cache2 descendants are considered.'),
-      _CacheRoot('Steam shader cache', p.join(_environment['PROGRAMFILES(X86)'] ?? r'C:\Program Files (x86)', 'Steam', 'steamapps', 'shadercache'), 'Steam', 'Launcher shader cache location; games and user content are excluded.'),
-      _CacheRoot('Epic web cache', p.join(local, 'EpicGamesLauncher', 'Saved', 'webcache'), 'Epic Games Launcher', 'Launcher web cache location only.'),
-      _CacheRoot('Ubisoft cache', p.join(local, 'Ubisoft Game Launcher', 'cache'), 'Ubisoft Connect', 'Launcher cache location only.'),
-      _CacheRoot('EA cache', p.join(local, 'Electronic Arts', 'EA Desktop', 'Cache'), 'EA app', 'Launcher cache location only.'),
-    ];
-    final findings = <CleanupFinding>[];
-    for (final root in roots) {
-      final exists = await Directory(root.path).exists();
-      if (!exists) continue;
-      final browser = root.application == 'Google Chrome' || root.application == 'Microsoft Edge' || root.application == 'Brave' || root.application == 'Mozilla Firefox';
-      var running = false;
-      if (browser) {
-        try {
-          running = await _isProcessRunning(_processFor(root.application));
-        } catch (_) {
-          running = true; // Detection failures must never authorize cleanup.
-        }
-      }
-      final effective = browser ? _browserCacheSubpaths(root) : [root.path];
-      for (final path in effective) {
-        await _collect(path, root, findings, browserRunning: running);
-      }
-    }
-    findings.sort((a, b) => b.bytes.compareTo(a.bytes));
-    return findings;
-  }
-
-  String _processFor(String app) => switch (app) {
-        'Google Chrome' => 'chrome.exe',
-        'Microsoft Edge' => 'msedge.exe',
-        'Brave' => 'brave.exe',
-        _ => 'firefox.exe',
-      };
-
-  List<String> _browserCacheSubpaths(_CacheRoot root) {
-    final out = <String>[];
-    try {
-      for (final entity in Directory(root.path).listSync(followLinks: false)) {
-        if (entity is! Directory || FileSystemEntity.isLinkSync(entity.path)) continue;
-        final profile = p.basename(entity.path);
-        if (root.application == 'Mozilla Firefox') {
-          // Firefox profile names are generated (for example, x7k2.default-release).
-          out.add(p.join(entity.path, 'cache2'));
-          continue;
-        }
-        if (profile != 'Default' && !profile.startsWith('Profile ')) continue;
-        for (final name in ['Cache', 'Code Cache', 'GPUCache']) {
-          out.add(p.join(entity.path, name));
-        }
-      }
-    } on FileSystemException {/* inaccessible profiles are skipped */}
-    return out;
-  }
-
-  Future<void> _collect(String path, _CacheRoot root, List<CleanupFinding> out,
-      {required bool browserRunning}) async {
-    final directory = Directory(path);
-    try {
-      if (await FileSystemEntity.type(path, followLinks: false) != FileSystemEntityType.directory) return;
-      await for (final entity in directory.list(recursive: true, followLinks: false)) {
-        if (entity is! File || await FileSystemEntity.type(entity.path, followLinks: false) != FileSystemEntityType.file) continue;
-        final file = File(entity.path);
-        try {
-          final stat = await file.stat();
-          out.add(CleanupFinding(path: file.path, bytes: stat.size,
-            application: root.application, category: root.label,
-            classification: browserRunning ? Safety.yellow : Safety.green,
-            safeNow: !browserRunning,
-            reason: browserRunning ? 'Browser is running; close it before cleanup. CleanSweep will not terminate it.' : root.reason));
-        } on FileSystemException {/* transient or inaccessible file: omitted */}
-      }
-    } on FileSystemException {/* missing/inaccessible roots are non-fatal */}
-  }
-}
-
-class CleanupFinding {
-  const CleanupFinding({required this.path, required this.bytes, required this.application,
-    required this.category, required this.classification, required this.safeNow, required this.reason});
-  final String path;
-  final int bytes;
-  final String application;
-  final String category;
-  final Safety classification;
-  final bool safeNow;
-  final String reason;
-}
+typedef ProcessProbe = Future<bool> Function(String name);
 
 class _CacheRoot {
-  const _CacheRoot(this.label, this.path, this.application, this.reason);
-  final String label, path, application, reason;
+  const _CacheRoot(this.area, this.label, this.path, this.application,
+      this.process, this.pattern,
+      {this.shallow = false});
+  final Area area;
+  final String label, path, application, process, pattern;
+  final bool shallow;
+}
+
+/// A finding retains its exact discovery scope; generic scan records and
+/// historical snapshots do not grant permission to operate on these caches.
+final class CleanupFinding extends FoundFile {
+  CleanupFinding._(this._root, this._probe, File file, FileStat stat,
+      Safety safety, String reason)
+      : super(file, stat.size, safety, _root.label, reason, stat.modified);
+  final _CacheRoot _root;
+  final ProcessProbe _probe;
+  String get application => _root.application;
+  int get bytes => size;
+  Safety get classification => safety;
+  bool get safeNow => safety == Safety.green;
+  String get scope => _root.path;
+  Future<void> recheck() async {
+    if (!safeNow ||
+        !p.isWithin(scope, path) ||
+        !_eligible(_root, path, modified))
+      throw StateError('Not a verified cache candidate');
+    if (await _busy(_root, _probe))
+      throw StateError('Close $application and scan again.');
+  }
+}
+
+Future<bool> _busy(_CacheRoot root, ProcessProbe probe) async {
+  try {
+    for (final name in root.process.split('|').where((v) => v.isNotEmpty)) {
+      if (await probe(name)) return true;
+    }
+    return false;
+  } catch (_) {
+    return true;
+  }
+}
+
+bool _eligible(_CacheRoot root, String path, DateTime modified) {
+  // Crash dump names include the process suffix, not an executable payload.
+  final checkedPath = root.application == 'Windows Error Reporting'
+      ? path.replaceFirst(
+          RegExp(r'\.exe(?=\.\d+\.dmp$)', caseSensitive: false), '')
+      : path;
+  final safety =
+      SafetyEngine.classify(checkedPath, modified, dedicatedCache: true);
+  if (safety != Safety.unknown || root.pattern.isEmpty) return false;
+  final relative = p.relative(path, from: root.path).replaceAll(r'\', '/');
+  if (root.area == Area.temporary &&
+      DateTime.now().difference(modified).inDays < 7) return false;
+  return RegExp(root.pattern, caseSensitive: false).hasMatch(relative);
+}
+
+class CleanupDiscovery {
+  CleanupDiscovery(
+      {Map<String, String>? environment, ProcessProbe? isProcessRunning})
+      : _environment = environment ?? Platform.environment,
+        _probe = isProcessRunning ?? _windowsProcessRunning;
+  final Map<String, String> _environment;
+  final ProcessProbe _probe;
+  static Future<bool> _windowsProcessRunning(String name) async {
+    if (!Platform.isWindows) return false;
+    // CSV avoids localized 'not running' messages. An empty or invalid
+    // inventory is not proof of absence.
+    final result = await Process.run(
+        windowsTool(r'System32\tasklist.exe'), ['/FO', 'CSV', '/NH']);
+    final lines = const LineSplitter()
+        .convert(result.stdout.toString())
+        .where((l) => l.trim().isNotEmpty);
+    if (result.exitCode != 0 || lines.isEmpty) return true;
+    return lines.any((line) =>
+        !line.startsWith('"') ||
+        line.toLowerCase().startsWith('"${name.toLowerCase()}"'));
+  }
+
+  static const _chromium =
+      r'^(Cache_Data/)?([a-f0-9]{16}_[0-9]+|f_[a-f0-9]{6})$';
+  static const _temp = r'^[a-z0-9_-]+\.(tmp|temp|dmp)$';
+  Future<List<CleanupFinding>> discover(
+      {bool windowsOnly = true,
+      Area? area,
+      bool Function()? cancelled,
+      void Function(int)? onProgress,
+      void Function(ScanIssue)? onIssue}) async {
+    if (windowsOnly && !Platform.isWindows) return const [];
+    final env = _environment;
+    final home = env['USERPROFILE'] ?? env['HOME'];
+    if (home == null || !p.isAbsolute(home)) return const [];
+    final local = env['LOCALAPPDATA'] ?? p.join(home, 'AppData', 'Local');
+    final roaming = env['APPDATA'] ?? p.join(home, 'AppData', 'Roaming');
+    final win = env['SystemRoot'];
+    final programs = env['PROGRAMFILES(X86)'];
+    const dev = Area.development, game = Area.gaming, temp = Area.temporary;
+    final roots = <_CacheRoot>[
+      if (win != null)
+        _CacheRoot(temp, 'Windows temporary', p.join(win, 'Temp'), 'Windows',
+            '', _temp,
+            shallow: true),
+      for (final folder in {env['TEMP'], env['TMP'], p.join(local, 'Temp')}
+          .whereType<String>())
+        if (['temp', 'tmp'].contains(p.basename(folder).toLowerCase()))
+          _CacheRoot(temp, 'User temporary', folder, 'User temp', '', _temp,
+              shallow: true),
+      _CacheRoot(
+          temp,
+          'Thumbnail cache',
+          p.join(local, 'Microsoft', 'Windows', 'Explorer'),
+          'Explorer',
+          'explorer.exe',
+          r'^thumbcache_[a-z0-9_]+\.db$',
+          shallow: true),
+      _CacheRoot(
+          temp,
+          'Application crash dumps',
+          p.join(local, 'CrashDumps'),
+          'Windows Error Reporting',
+          'WerFault.exe',
+          r'^[\w.-]+\.exe\.\d+\.dmp$',
+          shallow: true),
+      _CacheRoot(
+          dev,
+          'Python pip',
+          env['PIP_CACHE_DIR'] ?? p.join(local, 'pip', 'Cache'),
+          'Python',
+          'python.exe|pip.exe',
+          r'^(cache-[a-z0-9]{5,64}|http(-v2)?/([a-f0-9]/){5}[a-f0-9]{56}(\.body)?)$'),
+      _CacheRoot(
+          dev,
+          'Conda packages',
+          p.join(env['CONDA_ROOT'] ?? p.join(home, 'miniconda3'), 'pkgs'),
+          'Conda',
+          'conda.exe',
+          r'^[\w.-]+\.(conda|tar\.bz2)$',
+          shallow: true),
+      _CacheRoot(
+          dev,
+          'Gradle cache',
+          p.join(env['GRADLE_USER_HOME'] ?? p.join(home, '.gradle'), 'caches'),
+          'Android / Gradle',
+          'java.exe|javaw.exe|studio64.exe',
+          r'^modules-2/files-2\.1/[\w.-]+/[\w.-]+/[\w.-]+/[a-f0-9]{40}/[\w.-]+\.(jar|aar)$'),
+      _CacheRoot(
+          dev,
+          'npm cache',
+          env['NPM_CONFIG_CACHE'] ?? p.join(local, 'npm-cache'),
+          'Node.js / npm',
+          'node.exe',
+          r'^_cacache/content-v2/sha512/[a-f0-9]{2}/[a-f0-9]{2}/[a-f0-9]{124}$'),
+      _CacheRoot(dev, 'VS Code cache', p.join(roaming, 'Code', 'Cache'),
+          'Visual Studio Code', 'Code.exe', _chromium),
+      if (programs != null || env['STEAM_PATH'] != null)
+        _CacheRoot(
+            game,
+            'Steam shader cache',
+            p.join(env['STEAM_PATH'] ?? p.join(programs!, 'Steam'), 'steamapps',
+                'shadercache'),
+            'Steam',
+            'steam.exe|steamwebhelper.exe',
+            r'^\d+/(?:[\w.-]+/)*[a-f0-9]{16,64}\.(bin|cache)$'),
+      _CacheRoot(
+          game,
+          'Ubisoft cache',
+          p.join(local, 'Ubisoft Game Launcher', 'cache'),
+          'Ubisoft Connect',
+          'UbisoftConnect.exe|upc.exe',
+          _chromium),
+      _CacheRoot(
+          game,
+          'EA cache',
+          p.join(local, 'Electronic Arts', 'EA Desktop', 'Cache'),
+          'EA app',
+          'EADesktop.exe|EABackgroundService.exe',
+          _chromium),
+    ];
+    bool stop() => cancelled?.call() ?? false;
+    void issue(FileSystemException e) =>
+        onIssue?.call(ScanIssue(e.path ?? '', e.message));
+    Future<void> profiles(String path, String app, String process,
+        {bool firefox = false, bool epic = false}) async {
+      try {
+        if (!await Directory(path).exists()) return;
+        await checkComponents(path);
+        await for (final entity in Directory(path).list(followLinks: false)) {
+          if (stop()) return;
+          if (entity is! Directory || isReparse(entity.path)) continue;
+          final name = p.basename(entity.path);
+          if (epic
+              ? !RegExp(r'^webcache(_\d+)?$').hasMatch(name)
+              : !firefox && !RegExp(r'^(Default|Profile \d+)$').hasMatch(name))
+            continue;
+          for (final leaf
+              in firefox ? ['cache2'] : ['Cache', 'Code Cache', 'GPUCache']) {
+            roots.add(_CacheRoot(
+                epic ? game : Area.browser,
+                '$app · $leaf',
+                p.join(entity.path, leaf),
+                app,
+                process,
+                firefox ? r'^entries/[a-f0-9]{40}$' : _chromium));
+          }
+        }
+      } on FileSystemException catch (e) {
+        issue(e);
+      }
+    }
+
+    if (area == null || area == Area.browser) {
+      await profiles(p.join(local, 'Google', 'Chrome', 'User Data'),
+          'Google Chrome', 'chrome.exe');
+      await profiles(p.join(local, 'Microsoft', 'Edge', 'User Data'),
+          'Microsoft Edge', 'msedge.exe');
+      await profiles(
+          p.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data'),
+          'Brave',
+          'brave.exe');
+      await profiles(p.join(local, 'Mozilla', 'Firefox', 'Profiles'),
+          'Mozilla Firefox', 'firefox.exe',
+          firefox: true);
+    }
+    if (area == null || area == game)
+      await profiles(p.join(local, 'EpicGamesLauncher', 'Saved'),
+          'Epic Games Launcher', 'EpicGamesLauncher.exe|EpicWebHelper.exe',
+          epic: true);
+    final findings = <CleanupFinding>[];
+    final seen = <String>{};
+    final owners = <String, bool>{};
+    for (final root in roots) {
+      if (stop()) break;
+      if (area != null && root.area != area ||
+          !p.isAbsolute(root.path) ||
+          !seen.add(p.canonicalize(root.path))) continue;
+      try {
+        if (!await Directory(root.path).exists()) continue;
+        await checkComponents(root.path);
+        final running = owners[root.process] ??= await _busy(root, _probe);
+        final pending = [Directory(root.path)];
+        while (pending.isNotEmpty && !stop()) {
+          final dir = pending.removeLast();
+          try {
+            await for (final entity in dir.list(followLinks: false)) {
+              if (stop()) break;
+              try {
+                if (entity is Link || isReparse(entity.path)) continue;
+                if (entity is Directory && !root.shallow) pending.add(entity);
+                if (entity is! File) continue;
+                if (root.application == 'Explorer' &&
+                    !p
+                        .basename(entity.path)
+                        .toLowerCase()
+                        .startsWith('thumbcache_')) continue;
+                final stat = await entity.stat();
+                if (stat.type != FileSystemEntityType.file)
+                  throw FileSystemException('File unavailable', entity.path);
+                final ok =
+                    !running && _eligible(root, entity.path, stat.modified);
+                findings.add(CleanupFinding._(
+                    root,
+                    _probe,
+                    entity,
+                    stat,
+                    ok ? Safety.green : Safety.yellow,
+                    running
+                        ? '${root.application} running or unknown. CleanSweep will not terminate processes.'
+                        : ok
+                            ? 'Recognized ${root.label} entry. Review before moving; cache data may need downloading again.'
+                            : 'Review only: protected, recent or not a recognized disposable entry.'));
+                if (findings.length % 100 == 0)
+                  onProgress?.call(findings.length);
+              } on FileSystemException catch (e) {
+                issue(e);
+              }
+            }
+          } on FileSystemException catch (e) {
+            issue(e);
+          }
+        }
+      } on FileSystemException catch (e) {
+        issue(e);
+      }
+    }
+    findings.sort((a, b) => b.size.compareTo(a.size));
+    return findings;
+  }
+}
+
+/// Shell owns Recycle Bin metadata. Never treat its $I/$R pairs as temp files.
+Future<List<Map<String, dynamic>>> recycleInventory() async {
+  final result = await Process.run(
+      windowsTool(r'System32\WindowsPowerShell\v1.0\powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r'''$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $bin=(New-Object -ComObject Shell.Application).Namespace(10); ConvertTo-Json -Compress -InputObject @($bin.Items() | ForEach-Object { @{name=$_.Name; folder=$_.ExtendedProperty('System.Recycle.DeletedFrom'); size=$_.ExtendedProperty('System.Size')} })'''
+      ],
+      stdoutEncoding: utf8);
+  if (result.exitCode != 0)
+    throw StateError('Windows Shell could not list the Recycle Bin');
+  return (jsonDecode(result.stdout as String) as List)
+      .cast<Map<String, dynamic>>();
 }

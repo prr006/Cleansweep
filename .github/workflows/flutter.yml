@@ -2,7 +2,7 @@ name: Flutter CI
 
 on:
   push:
-    branches: [arena/2825ffea-cleansweep]
+    branches: ["arena/*-cleansweep"]
   pull_request:
     branches: [main, arena/2825ffea-cleansweep]
   workflow_dispatch:
@@ -147,6 +147,8 @@ jobs:
         run: flutter clean
       - name: Resolve dependencies
         run: flutter pub get
+      - name: Windows file guard integration (disposable files)
+        run: flutter test test/file_guard_test.dart
       - name: Build Windows verbose
         shell: pwsh
         run: |

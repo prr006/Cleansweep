@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'file_guard.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
@@ -61,7 +62,8 @@ class SafetyEngine {
     caseSensitive: false,
   );
 
-  static Safety classify(String path, DateTime modified) {
+  static Safety classify(String path, DateTime modified,
+      {bool dedicatedCache = false}) {
     final lower = path.toLowerCase();
     if (_protected.hasMatch(lower)) return Safety.red;
     if (lower.contains('node_modules') ||
@@ -77,10 +79,22 @@ class SafetyEngine {
           r'\.(pdf|docx?|odt|rtf|pptx?|xlsx?|csv|zip|rar|7z)$',
           caseSensitive: false,
         ).hasMatch(lower)) return Safety.yellow;
-    // GREEN is restricted to unmistakable temporary files inside a recognized
-    // temporary/cache subtree. It is only a candidate, not deletion approval.
-    if (_knownCachePath.hasMatch(path) && _temporarySuffix.hasMatch(lower))
-      return Safety.green;
+    if (RegExp(r'(^|[\\/])(downloads?|documents|desktop|pictures|videos|music|onedrive[^\\/]*|projects?|src|source|saved games|saves|config|settings|sessions?|cookies|login data|passwords?|programdata|system32|syswow64|winsxs|system volume information|\$recycle\.bin|quarantine|\.ssh|\.vscode|\.idea)([\\/]|$)|[.](pdf|docx?|txt|md|json|ini|yaml|xml|pem|key|pfx|db|sqlite|dart|py|java|js|ts|cs|cpp|c|h|ps1|bat|exe|dll|sys|jpg|png)([.]|$)')
+            .hasMatch(lower) ||
+        RegExp(r'(^|[\\/])windows[\\/](?!temp[\\/])').hasMatch(lower))
+      return Safety.yellow;
+    if (dedicatedCache) return Safety.unknown;
+    // Generic scans must not bypass owner checks in dedicated discovery.
+    if (RegExp(
+            r'(^|[\\/])(user data|profiles?|program files( \(x86\))?|appdata[\\/](roaming|local[\\/](?!temp[\\/]))|\.gradle|steamapps|mozilla|bravesoftware|epicgameslauncher|ubisoft game launcher)([\\/]|$)?')
+        .hasMatch(lower)) return Safety.yellow;
+    if (RegExp(r'(^|[\\/])(temp|tmp)[\\/][^\\/]+$').hasMatch(lower) &&
+        DateTime.now().difference(modified).inDays < 7) return Safety.yellow;
+    if (_knownCachePath.hasMatch(path) &&
+        _temporarySuffix.hasMatch(lower) &&
+        RegExp(r'(^|[\\/])([.]cache|cache|caches|temp|tmp)[\\/][^\\/]+$',
+                caseSensitive: false)
+            .hasMatch(path)) return Safety.green;
     return Safety.unknown;
   }
 
@@ -88,9 +102,9 @@ class SafetyEngine {
         Safety.red =>
           'Potentially protected material based on path keywords; never eligible for cleanup.',
         Safety.yellow =>
-          'Academic or document-like material; review manually. Age and type do not prove disposability.',
+          'Protected location, recent or potentially valuable file; review manually. Age and type do not prove disposability.',
         Safety.green =>
-          'Temporary-suffix file in a recognized cache/temp subtree; verify before explicit cleanup.',
+          'Temporary-suffix file in a cache/temp directory; verify before explicit cleanup.',
         Safety.unknown => 'Purpose is unclear; excluded from cleanup.',
       };
 
@@ -98,6 +112,9 @@ class SafetyEngine {
     final s = path.toLowerCase();
     if (_protected.hasMatch(s)) return 'Potentially protected';
     if (_academic.hasMatch(s)) return 'Academic';
+    if (RegExp(r'[\\/]windows[\\/]temp[\\/]').hasMatch(s))
+      return 'Windows temporary';
+    if (RegExp(r'[\\/](tmp|temp)[\\/][^\\/]+$').hasMatch(s)) return 'Temporary';
     if (s.contains('.gradle') ||
         s.contains('node_modules') ||
         s.contains('__pycache__') ||
@@ -119,62 +136,59 @@ class Scanner {
   }) async {
     final result = ScanResult();
     final normalizedRoot = p.normalize(p.absolute(root));
-    final dir = Directory(normalizedRoot);
-    try {
-      final rootType = await FileSystemEntity.type(
-        normalizedRoot,
-        followLinks: false,
-      );
-      if (rootType != FileSystemEntityType.directory)
-        throw FileSystemException(
-          'Selected path is not an accessible directory',
-          normalizedRoot,
-        );
-      var seen = 0;
-      // followLinks:false prevents traversal through symbolic links. Do not use
-      // stat on links unless needed; each error is recorded, not fatal.
-      await for (final entity in dir.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (cancelled?.call() ?? false) {
-          result.cancelled = true;
-          break;
-        }
-        if (entity is! File) continue;
-        try {
-          final type = await FileSystemEntity.type(
-            entity.path,
-            followLinks: false,
-          );
-          if (type != FileSystemEntityType.file) continue;
-          final stat = await entity.stat();
-          final safety = SafetyEngine.classify(entity.path, stat.modified);
-          result.files.add(
-            FoundFile(
-              entity,
-              stat.size,
-              safety,
-              SafetyEngine.category(entity.path),
-              SafetyEngine.reason(entity.path, safety),
-              stat.modified,
-            ),
-          );
-        } on FileSystemException catch (e) {
-          result.issues.add(ScanIssue(entity.path, e.message));
-        } on OSError catch (e) {
-          result.issues.add(ScanIssue(entity.path, e.message));
-        }
-        seen++;
-        if (seen % 100 == 0) onProgress?.call(seen);
-        if (cancelled?.call() ?? false) {
-          result.cancelled = true;
-          break;
-        }
+    await checkComponents(normalizedRoot);
+    if (await FileSystemEntity.type(normalizedRoot, followLinks: false) !=
+        FileSystemEntityType.directory)
+      throw FileSystemException('Directory not accessible', normalizedRoot);
+    final pending = [Directory(normalizedRoot)];
+    while (pending.isNotEmpty && !result.cancelled) {
+      if (cancelled?.call() ?? false) {
+        result.cancelled = true;
+        break;
       }
-    } on FileSystemException catch (e) {
-      result.issues.add(ScanIssue(e.path ?? normalizedRoot, e.message));
-      if (result.files.isEmpty) rethrow;
+      final dir = pending.removeLast();
+      try {
+        if (isReparse(dir.path) || await FileSystemEntity.isLink(dir.path))
+          continue;
+        await for (final entity
+            in dir.list(followLinks: false).handleError((Object e) {
+          result.issues.add(ScanIssue(dir.path, e.toString()));
+        })) {
+          if (cancelled?.call() ?? false) {
+            result.cancelled = true;
+            break;
+          }
+          try {
+            if (entity is Link || isReparse(entity.path)) continue;
+            if (entity is Directory) {
+              pending.add(entity);
+              continue;
+            }
+            if (entity is! File) continue;
+            final stat = await entity.stat();
+            if (stat.type != FileSystemEntityType.file || stat.size < 0)
+              throw FileSystemException('Unavailable', entity.path);
+            final safety = SafetyEngine.classify(entity.path, stat.modified);
+            result.files.add(FoundFile(
+                entity,
+                stat.size,
+                safety,
+                SafetyEngine.category(entity.path),
+                SafetyEngine.reason(entity.path, safety),
+                stat.modified));
+            if (result.files.length % 100 == 0)
+              onProgress?.call(result.files.length);
+            if (cancelled?.call() ?? false) {
+              result.cancelled = true;
+              break;
+            }
+          } on FileSystemException catch (e) {
+            result.issues.add(ScanIssue(entity.path, e.message));
+          }
+        }
+      } on FileSystemException catch (e) {
+        result.issues.add(ScanIssue(dir.path, e.message));
+      }
     }
     result.files.sort((a, b) => b.size.compareTo(a.size));
     return result;
@@ -182,15 +196,23 @@ class Scanner {
 }
 
 /// Streaming SHA-256: memory use is bounded by the stream implementation.
-Future<String> digest(File file) async =>
-    (await sha256.bind(file.openRead()).first).toString();
+Future<String> digest(File file, {bool Function()? cancelled}) async =>
+    (await sha256
+            .bind(file.openRead().map((chunk) {
+              if (cancelled?.call() ?? false) throw const ScanCancelled();
+              return chunk;
+            }))
+            .first)
+        .toString();
 
 Future<List<List<FoundFile>>> findDuplicates(
   Iterable<FoundFile> files, {
   bool Function()? cancelled,
 }) async {
+  final seen = <String>{};
   final sizeGroups = <int, List<FoundFile>>{};
   for (final f in files) {
+    if (!seen.add(p.canonicalize(f.path))) continue;
     sizeGroups.putIfAbsent(f.size, () => []).add(f);
   }
   final duplicates = <List<FoundFile>>[];
@@ -199,7 +221,15 @@ Future<List<List<FoundFile>>> findDuplicates(
     for (final f in group) {
       if (cancelled?.call() ?? false) throw const ScanCancelled();
       try {
-        hashes.putIfAbsent(await digest(f.file), () => []).add(f);
+        await checkComponents(f.path);
+        bool matches(FileStat s) =>
+            s.type == FileSystemEntityType.file &&
+            s.size == f.size &&
+            s.modified == f.modified;
+        if (!matches(await f.file.stat())) continue;
+        final hash = await digest(f.file, cancelled: cancelled);
+        if (matches(await f.file.stat()))
+          hashes.putIfAbsent(hash, () => []).add(f);
       } on FileSystemException {
         /* inaccessible files cannot be verified */
       }
@@ -210,7 +240,7 @@ Future<List<List<FoundFile>>> findDuplicates(
 }
 
 String formatBytes(int bytes) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   double n = bytes.toDouble();
   int i = 0;
   while (n >= 1024 && i < units.length - 1) {
@@ -218,4 +248,19 @@ String formatBytes(int bytes) {
     i++;
   }
   return '${n.toStringAsFixed(i == 0 ? 0 : 1)} ${units[i]}';
+}
+
+/// Freeze only explicitly checked, still eligible rows for the confirmation.
+class CleanupPreview {
+  CleanupPreview(Iterable<FoundFile> files, Set<String> selection,
+      bool Function(String) protected)
+      : items = List.unmodifiable({
+          for (final f in files)
+            if (f.safety == Safety.green &&
+                selection.contains(f.path) &&
+                !protected(f.path))
+              p.canonicalize(f.path): f
+        }.values);
+  final List<FoundFile> items;
+  int get bytes => items.fold<int>(0, (n, f) => n + f.size);
 }

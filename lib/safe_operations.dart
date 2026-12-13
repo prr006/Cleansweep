@@ -3,6 +3,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'core.dart';
+import 'file_guard.dart';
+import 'cleanup_discovery.dart';
 
 /// Explicitly invoked, individual-file quarantine. The caller must present a
 /// complete preview and obtain confirmation before calling quarantine().
@@ -24,7 +26,7 @@ class SafeOperations {
   // Fault-injection seam used only by isolated filesystem tests.
   final Future<void> Function(File source)? _afterCopyForTesting;
 
-  static const schemaVersion = 3;
+  static const schemaVersion = 4;
 
   static Future<Database> openDatabase({
     String? databasePath,
@@ -34,12 +36,15 @@ class SafeOperations {
         ? await getApplicationSupportDirectory()
         : Directory(p.dirname(p.absolute(databasePath)));
     final q = Directory(p.join(support.path, 'quarantine'));
+    await checkComponents(q.path);
     await q.create(recursive: true);
     final dbPath = databasePath ?? p.join(support.path, 'cleansweep.db');
+    await checkComponents(p.absolute(dbPath));
     return databaseFactory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
         version: version,
+        singleInstance: false,
         onCreate: (d, _) async => _createSchema(d, version),
         onUpgrade: (d, old, next) async {
           if (old < 2 && next >= 2) await _createVersion2Tables(d);
@@ -47,6 +52,7 @@ class SafeOperations {
             await d.execute(
               "ALTER TABLE scans ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'",
             );
+          if (old < 4 && next >= 4) await _version4(d);
         },
       ),
     );
@@ -71,6 +77,56 @@ class SafeOperations {
       'CREATE TABLE scans(id INTEGER PRIMARY KEY, root TEXT, at TEXT, files INTEGER, bytes INTEGER, errors INTEGER$status)',
     );
     if (version >= 2) await _createVersion2Tables(d);
+    if (version >= 4) await _version4(d);
+  }
+
+  static Future<void> _version4(DatabaseExecutor d) async {
+    await d.execute(
+        'CREATE TABLE snapshots(scan_id INTEGER NOT NULL,path TEXT NOT NULL,bytes INTEGER NOT NULL,category TEXT NOT NULL,safety TEXT NOT NULL,modified TEXT NOT NULL)');
+    await d.execute('CREATE INDEX snapshot_scan ON snapshots(scan_id)');
+    await d.execute(
+        'CREATE TABLE preferences(name TEXT PRIMARY KEY,value INTEGER NOT NULL)');
+    // State and audit record commit together, including recovery transitions.
+    for (final event in ['INSERT', 'UPDATE']) {
+      await d.execute("""CREATE TRIGGER audit_$event AFTER $event ON quarantine
+   ${event == 'UPDATE' ? 'WHEN OLD.state <> NEW.state' : ''}
+   BEGIN INSERT INTO cleanup_history(path,action,at,result) VALUES(NEW.original,${event == 'INSERT' ? "'quarantine'" : "OLD.state"},datetime('now','localtime'),NEW.state); END""");
+    }
+  }
+
+  Future<void> saveScan(ScanResult scan, {bool details = true}) async {
+    await db.transaction((txn) async {
+      final id = await txn.insert('scans', {
+        'root': root,
+        'at': DateTime.now().toIso8601String(),
+        'files': scan.files.length,
+        'bytes': scan.total,
+        'errors': scan.errors,
+        'status': scan.cancelled ? 'cancelled' : 'completed'
+      });
+      if (!details) return;
+      final batch = txn.batch();
+      for (final f in scan.files.take(1000)) {
+        batch.insert('snapshots', {
+          'scan_id': id,
+          'path': f.path,
+          'bytes': f.size,
+          'category': f.category,
+          'safety': f.safety.name,
+          'modified': f.modified.toIso8601String()
+        });
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<void> logFailure(String path, String action, Object error) async {
+    await db.insert('cleanup_history', {
+      'path': path,
+      'action': action,
+      'at': DateTime.now().toIso8601String(),
+      'result': 'Failed: $error'
+    });
   }
 
   Future<String> _quarantineDirectory() async {
@@ -123,21 +179,17 @@ class SafeOperations {
 
   Future<void> _assertManagedPath(String path) async {
     final root = await _quarantineDirectory();
-    if (!_isSameOrWithin(root, path, allowSame: false))
-      throw StateError(
-        'Quarantine metadata points outside the managed quarantine directory.',
-      );
-    var cursor = _normalizedPath(path);
-    while (_isSameOrWithin(root, cursor)) {
-      if (await FileSystemEntity.type(cursor, followLinks: false) ==
-          FileSystemEntityType.link)
-        throw StateError('Quarantine path contains a symbolic link.');
-      if (_comparisonPath(cursor) == _comparisonPath(root)) break;
-      cursor = p.dirname(cursor);
-    }
+    if (!p.isAbsolute(path) ||
+        _comparisonPath(p.dirname(path)) != _comparisonPath(root) ||
+        !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(p.basename(path)))
+      throw StateError('Invalid quarantine location');
+    await checkComponents(path);
   }
 
   Future<void> _copyExclusive(File source, File target) async {
+    await checkComponents(source.path);
+    await checkComponents(target.path);
+    if (Platform.isWindows) return copyWindows(source.path, target.path);
     // Create with exclusive mode so a pre-existing destination is never
     // overwritten. Dart's path APIs cannot eliminate every attacker-controlled
     // replace/symlink race between creation and opening; quarantine lives in
@@ -192,6 +244,7 @@ class SafeOperations {
       var state = 'recovery_required';
       try {
         await _assertManagedPath(stored);
+        await checkComponents(original);
         final sourceType = await FileSystemEntity.type(
           original,
           followLinks: false,
@@ -269,13 +322,16 @@ class SafeOperations {
       await db.update(
         'quarantine',
         {'state': state},
-        where: 'id = ?',
-        whereArgs: [id],
+        where: 'id = ? AND state = ?',
+        whereArgs: [id, row['state']],
       );
     }
   }
 
-  Future<void> clearScanHistory() async => db.delete('scans');
+  Future<void> clearScanHistory() async => db.transaction((txn) async {
+        await txn.delete('snapshots');
+        await txn.delete('scans');
+      });
 
   Future<bool> _isUserProtected(String path) async {
     final normalized = p.normalize(p.absolute(path));
@@ -301,22 +357,15 @@ class SafeOperations {
       throw StateError('Path is outside the selected scan root.');
     if (await _isUserProtected(path))
       throw StateError('The path is on the user-protected list.');
-    // Refuse visible symbolic links in every component, including the root.
-    // Some Windows junction/reparse-point types are not exposed reliably by
-    // Dart's FileSystemEntity API; see README for this platform limitation.
-    var cursor = path;
-    while (_isSameOrWithin(selectedRoot, cursor)) {
-      final type = await FileSystemEntity.type(cursor, followLinks: false);
-      if (type == FileSystemEntityType.link)
-        throw StateError('Symbolic links are not eligible.');
-      if (_comparisonPath(cursor) == _comparisonPath(selectedRoot)) {
-        if (type != FileSystemEntityType.directory)
-          throw StateError(
-            'Selected scan root is not a regular accessible directory.',
-          );
-        break;
-      }
-      cursor = p.dirname(cursor);
+    if (_isSameOrWithin(await _quarantineDirectory(), path))
+      throw StateError('Managed file');
+    await checkComponents(item.path);
+    if (item is CleanupFinding) {
+      if (!p.equals(item.scope, selectedRoot))
+        throw StateError('Cache scope mismatch');
+      await item.recheck();
+    } else if (SafetyEngine.classify(path, item.modified) != Safety.green) {
+      throw StateError('Automatic safety policy refused this path');
     }
     if (await FileSystemEntity.type(path, followLinks: false) !=
         FileSystemEntityType.file)
@@ -347,6 +396,7 @@ class SafeOperations {
           'File changed while its checksum was being calculated: ${item.path}',
         );
       final quarantineDir = await _quarantineDirectory();
+      await checkComponents(quarantineDir);
       await Directory(quarantineDir).create(recursive: true);
       final id = _quarantineIdGenerator(completed);
       final destination = p.join(quarantineDir, id);
@@ -380,7 +430,13 @@ class SafeOperations {
           );
         // Only delete the source after verified copy. If deletion fails, retain
         // both copies and mark operation interrupted for explicit recovery.
-        await source.delete();
+        await removeVerified(source, hash, () async {
+          await _assertManagedPath(destination);
+          if (await digest(File(destination)) != hash)
+            throw StateError('Quarantine copy no longer verifies');
+          if (item is CleanupFinding) await item.recheck();
+          await _guardRemoval(source.path, destination);
+        });
         await db.update(
           'quarantine',
           {'state': 'quarantined'},
@@ -401,6 +457,13 @@ class SafeOperations {
     return completed;
   }
 
+  Future<void> _guardRemoval(String original, String stored) async {
+    await checkComponents(original);
+    await _assertManagedPath(stored);
+    if (await _isUserProtected(original) || await _isUserProtected(stored))
+      throw StateError('Manual protection prevents removal');
+  }
+
   Future<void> restore(int id) async {
     final rows = await db.query(
       'quarantine',
@@ -416,6 +479,7 @@ class SafeOperations {
     if (!p.isAbsolute(original) ||
         _isSameOrWithin(await _quarantineDirectory(), original))
       throw StateError('Quarantine metadata contains an invalid restore path.');
+    await _guardRemoval(original, stored);
     final storedType = await FileSystemEntity.type(stored, followLinks: false);
     if (storedType != FileSystemEntityType.file ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(expected))
@@ -455,7 +519,11 @@ class SafeOperations {
           original,
         );
       await dest.setLastModified(DateTime.parse(row['modified'] as String));
-      await File(stored).delete();
+      await removeVerified(File(stored), expected, () async {
+        if (await digest(dest) != expected)
+          throw StateError('Restore destination changed');
+        await _guardRemoval(original, stored);
+      });
       await db.update(
         'quarantine',
         {'state': 'restored'},
@@ -492,7 +560,13 @@ class SafeOperations {
       throw StateError(
         'Quarantined file failed integrity verification; it was not removed.',
       );
-    await stored.delete();
+    final original = row['original'] as String;
+    await _guardRemoval(original, stored.path);
+    if (await FileSystemEntity.type(original, followLinks: false) !=
+        FileSystemEntityType.notFound)
+      throw StateError('Original path in use; check both copies');
+    await removeVerified(stored, row['sha256'] as String,
+        () => _guardRemoval(original, stored.path));
     await db.update(
       'quarantine',
       {'state': 'removed'},

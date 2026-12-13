@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart' as sq;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core.dart';
+import 'cleanup_discovery.dart';
+import 'file_guard.dart';
 import 'safe_operations.dart';
 import 'storage_overview.dart';
 
@@ -17,13 +19,51 @@ Future<void> main() async {
   runApp(const CleanSweepApp());
 }
 
-class CleanSweepApp extends StatefulWidget {
+class CleanSweepApp extends StatelessWidget {
   const CleanSweepApp({super.key});
   @override
-  State<CleanSweepApp> createState() => _AppState();
+  Widget build(BuildContext context) {
+    return MaterialApp(
+        title: 'CleanSweep',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xff73e0bd),
+            brightness: Brightness.dark,
+          ),
+          useMaterial3: true,
+          scaffoldBackgroundColor: const Color(0xff0c1114),
+          cardTheme: CardThemeData(
+            color: const Color(0xff151d21),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+          ),
+          fontFamily: 'Roboto',
+        ),
+        home: const _Workspace());
+  }
 }
 
-class _AppState extends State<CleanSweepApp> {
+class _Workspace extends StatefulWidget {
+  const _Workspace();
+  @override
+  State<_Workspace> createState() => _AppState();
+}
+
+class _AppState extends State<_Workspace> {
+  Area? area;
+  String? category;
+  bool snapshots = false;
+  int threshold = 100;
+  bool operation = false;
+  bool get locked => busy || operation;
+  final areas = {
+    4: Area.development,
+    11: Area.browser,
+    12: Area.gaming,
+    13: Area.temporary
+  };
   int page = 0;
   ScanResult? scan;
   bool busy = false, cancelled = false;
@@ -41,16 +81,19 @@ class _AppState extends State<CleanSweepApp> {
     'Dashboard',
     'Storage Analyzer',
     'Smart Cleanup',
-    'Academic Cleanup',
+    'Academic Review',
     'Development Cleanup',
     'Large Files',
     'Duplicate Finder',
     'Protected Documents',
     'Quarantine',
-    'Cleanup History',
+    'Scan History',
     'Settings',
     'Browser Cleanup',
     'Gaming Cleanup',
+    'Windows & Temp',
+    'Recycle Bin',
+    'Activity Log',
   ];
   final icons = [
     Icons.space_dashboard,
@@ -66,12 +109,16 @@ class _AppState extends State<CleanSweepApp> {
     Icons.settings,
     Icons.web,
     Icons.sports_esports,
+    Icons.auto_delete_outlined,
+    Icons.delete_outline,
+    Icons.receipt_long,
   ];
 
   @override
   void initState() {
     super.initState();
     refreshStorageOverview();
+    _readPreferences();
   }
 
   Future<void> refreshStorageOverview() async {
@@ -97,33 +144,51 @@ class _AppState extends State<CleanSweepApp> {
     }
   }
 
-  Future<void> runScan() async {
+  Future<void> runScan({String? drive, Area? discovery}) async {
+    if (locked) return;
+    setState(() => busy = true);
     try {
-      final path = await FilePicker.platform.getDirectoryPath(
-        dialogTitle: 'Choose a folder CleanSweep may analyze',
-      );
-      if (path == null) return;
+      final path = discovery != null
+          ? "Windows · ${discovery.name}"
+          : drive ??
+              await FilePicker.platform.getDirectoryPath(
+                dialogTitle: 'Choose a folder CleanSweep may analyze',
+              );
+      if (path == null || !mounted) return;
       setState(() {
         busy = true;
         cancelled = false;
+        selectedCleanupPaths.clear();
+        category = null;
+        area = discovery;
+        page = discovery == null ? 1 : 2;
         root = path;
         scan = null;
         duplicateGroups = [];
         status = 'Scanning $path';
       });
-      final found = await Scanner.scan(
-        path,
-        cancelled: () => cancelled,
-        onProgress: (n) {
-          if (mounted) setState(() => status = 'Checked $n files…');
-        },
-      );
+      void progress(int n) {
+        if (mounted) setState(() => status = 'Checked $n files…');
+      }
+
+      final ScanResult found;
+      if (discovery == null) {
+        found = await Scanner.scan(path,
+            cancelled: () => cancelled, onProgress: progress);
+      } else {
+        found = ScanResult();
+        found.files.addAll(await CleanupDiscovery().discover(
+            area: discovery,
+            cancelled: () => cancelled,
+            onProgress: progress,
+            onIssue: found.issues.add));
+        found.cancelled = cancelled;
+      }
       final rules = await _fetchProtectedRules();
       if (!mounted) return;
       setState(() {
         manualProtectionRules = rules;
         scan = found;
-        busy = false;
         status = found.cancelled
             ? 'Scan cancelled · ${found.files.length} files checked'
             : 'Scan complete · ${found.files.length} files · ${found.errors} inaccessible';
@@ -135,6 +200,8 @@ class _AppState extends State<CleanSweepApp> {
           busy = false;
           status = 'Scan could not complete: $e';
         });
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -142,14 +209,7 @@ class _AppState extends State<CleanSweepApp> {
     sq.Database? db;
     try {
       db = await SafeOperations.openDatabase();
-      await db.insert('scans', {
-        'root': path,
-        'at': DateTime.now().toIso8601String(),
-        'files': r.files.length,
-        'bytes': r.total,
-        'errors': r.errors,
-        'status': r.cancelled ? 'cancelled' : 'completed',
-      });
+      await SafeOperations(db, path).saveScan(r, details: snapshots);
     } catch (e) {
       if (mounted) setState(() => status += ' · History unavailable: $e');
     } finally {
@@ -160,35 +220,16 @@ class _AppState extends State<CleanSweepApp> {
   @override
   Widget build(BuildContext context) {
     final mobile = MediaQuery.sizeOf(context).width < 760;
-    return MaterialApp(
-      title: 'CleanSweep',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xff73e0bd),
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xff0c1114),
-        cardTheme: CardThemeData(
-          color: const Color(0xff151d21),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-        ),
-        fontFamily: 'Roboto',
-      ),
-      home: Scaffold(
-        body: SafeArea(
-          child: mobile
-              ? _mobile()
-              : Row(
-                  children: [
-                    _sidebar(),
-                    Expanded(child: _content()),
-                  ],
-                ),
-        ),
+    return Scaffold(
+      body: SafeArea(
+        child: mobile
+            ? _mobile()
+            : Row(
+                children: [
+                  _sidebar(),
+                  Expanded(child: _content()),
+                ],
+              ),
       ),
     );
   }
@@ -197,8 +238,7 @@ class _AppState extends State<CleanSweepApp> {
         width: 246,
         color: const Color(0xff101719),
         padding: const EdgeInsets.fromLTRB(14, 22, 12, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: ListView(
           children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(12, 2, 0, 26),
@@ -226,11 +266,10 @@ class _AppState extends State<CleanSweepApp> {
                   ),
                   leading: Icon(icons[i], size: 20),
                   title: Text(names[i], style: const TextStyle(fontSize: 13)),
-                  onTap: () => setState(() => page = i),
+                  onTap: locked ? null : () => setState(() => page = i),
                 ),
               ),
             ),
-            const Spacer(),
             const Padding(
               padding: EdgeInsets.all(12),
               child: Text(
@@ -256,15 +295,17 @@ class _AppState extends State<CleanSweepApp> {
                     : page < 3
                         ? page
                         : 0,
-            onDestinationSelected: (v) => setState(
-              () => page = switch (v) {
-                0 => 0,
-                1 => 1,
-                2 => 2,
-                3 => 7,
-                _ => 10,
-              },
-            ),
+            onDestinationSelected: locked
+                ? null
+                : (v) => setState(
+                      () => page = switch (v) {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        3 => 7,
+                        _ => 10,
+                      },
+                    ),
             destinations: const [
               NavigationDestination(
                   icon: Icon(Icons.home_outlined), label: 'Home'),
@@ -308,7 +349,9 @@ class _AppState extends State<CleanSweepApp> {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      'Understand first. Decide yourself.',
+                      status,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: .57),
                       ),
@@ -316,13 +359,13 @@ class _AppState extends State<CleanSweepApp> {
                   ],
                 ),
               ),
-              if (!busy)
+              if (!locked)
                 FilledButton.icon(
                   onPressed: runScan,
                   icon: const Icon(Icons.folder_open),
                   label: const Text('Scan a folder'),
                 )
-              else
+              else if (busy)
                 OutlinedButton.icon(
                   onPressed: () => setState(() => cancelled = true),
                   icon: const Icon(Icons.stop),
@@ -330,8 +373,13 @@ class _AppState extends State<CleanSweepApp> {
                 ),
             ],
           ),
-          const SizedBox(height: 24),
-          Expanded(child: _pageBody()),
+          const SizedBox(height: 14),
+          if (locked) const LinearProgressIndicator(),
+          const SizedBox(height: 10),
+          Expanded(
+              child: operation
+                  ? const Center(child: Text('Verifying files…'))
+                  : _pageBody()),
         ],
       ),
     );
@@ -342,25 +390,58 @@ class _AppState extends State<CleanSweepApp> {
     if (page == 9) return _history();
     if (page == 8) return _quarantine();
     if (page == 7) return _protected();
-    if (page == 11)
-      return _info(
-        'Browser Cleanup',
-        'Browser profile discovery and closed-browser verification are not implemented. No browser files are accessed or modified.',
-      );
-    if (page == 12)
-      return _info(
-        'Gaming Cleanup',
-        'Launcher and game-library detection is not implemented. Game installs, saves, settings, screenshots, and recordings are never touched.',
-      );
-    if ((page == 0 || page == 1) && scan == null) {
-      return ListView(
-        children: [
-          _storagePanel(),
-          const SizedBox(height: 12),
-          SizedBox(height: 360, child: _welcome()),
-        ],
-      );
+    if (page == 15) return _records('Activity log', _rows('cleanup_history'));
+    if (page == 14) return _bin();
+    if (page == 0 || (page == 1 && scan == null))
+      return ListView(children: [
+        _storagePanel(),
+        if (Platform.isWindows) _tools(),
+        if (scan != null) ...[
+          _summary(),
+          _target(),
+          FilledButton(
+              onPressed: locked ? null : () => setState(() => page = 2),
+              child: const Text('Review cleanup candidates'))
+        ] else if (!busy)
+          SizedBox(height: 410, child: _welcome())
+      ]);
+    if (areas.containsKey(page) && Platform.isWindows) {
+      final current = areas[page]!;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(switch (current) {
+          Area.browser =>
+            'Chrome, Edge, Brave & Firefox • Close browsers before scanning. Profiles and credentials are excluded.',
+          Area.gaming =>
+            'Steam shaders and launcher caches for Epic, Ubisoft and EA. Close games and launchers first.',
+          Area.development =>
+            'Gradle / Android, npm, pip, Conda and VS Code. Close IDEs and builds. Offline builds may need to download packages again.',
+          Area.temporary =>
+            'Windows and user temp files older than seven days, crash dumps and thumbnail analysis. Use Windows Storage for locked thumbnails.'
+        }),
+        const SizedBox(height: 12),
+        Wrap(spacing: 12, children: [
+          FilledButton.icon(
+              onPressed: locked ? null : () => runScan(discovery: current),
+              icon: const Icon(Icons.search),
+              label: Text('Scan ${current.name} locations')),
+          if (current == Area.temporary)
+            OutlinedButton(
+                onPressed: () => _shell('ms-settings:storagesense'),
+                child: const Text('Windows Storage'))
+        ]),
+        const Divider(height: 28),
+        Expanded(
+            child: area == current && scan != null
+                ? _smartCleanup()
+                : page == 4 && scan != null
+                    ? _developmentFiles()
+                    : const Center(
+                        child: Text(
+                            'Scan to replace the current results. Nothing is selected automatically.')))
+      ]);
     }
+    if (page == 2 && scan == null && Platform.isWindows)
+      return ListView(children: [_tools()]);
     if (scan == null) return _welcome();
     if (page == 2) return _smartCleanup();
     if (page == 6) return _duplicates();
@@ -369,7 +450,7 @@ class _AppState extends State<CleanSweepApp> {
           (f) => switch (page) {
             3 => f.category == 'Academic' || f.safety == Safety.yellow,
             4 => f.category == 'Development',
-            5 => f.size >= 100 * 1024 * 1024,
+            5 => f.size >= threshold * 1024 * 1024,
             2 => f.safety == Safety.green || f.safety == Safety.yellow,
             _ => true,
           },
@@ -377,26 +458,20 @@ class _AppState extends State<CleanSweepApp> {
         .toList();
     return Column(
       children: [
-        if (page == 0 || page == 1) _storagePanel(),
-        if (page == 0 || page == 1) _summary(),
-        if (page == 0 || page == 2) _target(),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  status,
-                  style: const TextStyle(color: Colors.white60),
-                ),
-              ),
-              Text(
-                '${files.length} items',
-                style: const TextStyle(color: Colors.white60),
-              ),
-            ],
-          ),
-        ),
+        Row(children: [
+          Expanded(
+              child: Text(
+                  '${files.length} files · ${page == 5 ? "≥ $threshold MiB" : root}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis)),
+          if (scan!.errors > 0)
+            TextButton(
+                onPressed: () => _showIssues(),
+                child: Text('${scan!.errors} issues')),
+          TextButton(
+              onPressed: locked ? null : () => setState(() => page = 2),
+              child: const Text('Smart Cleanup'))
+        ]),
         Expanded(
           child: files.isEmpty
               ? const Center(child: Text('No matching items in this scan.'))
@@ -485,11 +560,22 @@ class _AppState extends State<CleanSweepApp> {
                           children: [
                             Expanded(
                               child: Text(
-                                volume.name,
+                                volume.identifier == volume.name
+                                    ? volume.name
+                                    : '${volume.identifier}   ${volume.name}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
+                            if (Platform.isWindows &&
+                                RegExp(r'^[A-Za-z]:$')
+                                    .hasMatch(volume.identifier))
+                              TextButton(
+                                  onPressed: locked
+                                      ? null
+                                      : () => runScan(
+                                          drive: '${volume.identifier}\\'),
+                                  child: const Text('Scan drive')),
                             Text(
                               percent == null
                                   ? 'Capacity unavailable'
@@ -693,10 +779,12 @@ class _AppState extends State<CleanSweepApp> {
   Widget _fileTile(FoundFile f) => Card(
         margin: const EdgeInsets.only(bottom: 7),
         child: ListTile(
-          leading: _safetyIcon(f.safety),
+          leading: _manuallyProtected(f.path)
+              ? const Icon(Icons.shield)
+              : _safetyIcon(f.safety),
           title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
-            '${f.category} · ${f.modified.toLocal().toString().split('.').first}\n${f.reason}',
+            '${_manuallyProtected(f.path) ? "Protected · " : ""}${f.category} · ${f.path}\n${f.reason}',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 11, color: Colors.white60),
@@ -768,10 +856,20 @@ class _AppState extends State<CleanSweepApp> {
                 Text(f.reason),
                 const SizedBox(height: 20),
                 const Text(
-                  'This view is informational. Smart Cleanup can only quarantine selected GREEN candidates after a separate preview and explicit confirmation; permanent deletion is unavailable.',
+                  'Only eligible items can be moved with Smart Cleanup. Protect important copies before continuing.',
                   style: TextStyle(color: Colors.white60),
                 ),
                 const SizedBox(height: 12),
+                if (!_manuallyProtected(f.path))
+                  TextButton.icon(
+                      onPressed: locked
+                          ? null
+                          : () {
+                              Navigator.pop(c);
+                              _attempt(() => _protect(f.path, false));
+                            },
+                      icon: const Icon(Icons.shield),
+                      label: const Text('Protect this file')),
                 FilledButton(
                   onPressed: () => Navigator.pop(c),
                   child: const Text('Got it'),
@@ -782,80 +880,77 @@ class _AppState extends State<CleanSweepApp> {
         ),
       );
   Widget _smartCleanup() {
-    final green = scan!.files
-        .where((f) => f.safety == Safety.green && !_manuallyProtected(f.path))
-        .toList();
-    final yellow = scan!.files.where((f) => f.safety == Safety.yellow).toList();
-    final selected =
-        green.where((f) => selectedCleanupPaths.contains(f.path)).toList();
-    final estimate = selected.fold<int>(0, (a, f) => a + f.size);
-    return Column(
-      children: [
-        Row(
+    final all = scan!.files;
+    final totals = <String, int>{};
+    final green = <FoundFile>[], review = <FoundFile>[];
+    for (final f in all) {
+      if (f.safety != Safety.green && f.safety != Safety.yellow) continue;
+      final eligible = f.safety == Safety.green && !_manuallyProtected(f.path);
+      totals.update(f.category, (n) => n + (eligible ? f.size : 0),
+          ifAbsent: () => eligible ? f.size : 0);
+      if (category != null && category != f.category) continue;
+      (eligible ? green : review).add(f);
+    }
+    final preview =
+        CleanupPreview(green, selectedCleanupPaths, _manuallyProtected);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(
+          spacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Expanded(
-              child: Text(
-                '${green.length} GREEN candidates · ${yellow.length} YELLOW review-only · RED and UNKNOWN excluded',
-                style: const TextStyle(color: Colors.white70),
-              ),
-            ),
+            DropdownButton<String>(
+                hint: const Text('All categories'),
+                value: category,
+                items: [
+                  const DropdownMenuItem<String>(
+                      value: null, child: Text('All categories')),
+                  for (final e in totals.entries)
+                    DropdownMenuItem(
+                        value: e.key,
+                        child: Text('${e.key} · ${formatBytes(e.value)}'))
+                ],
+                onChanged: (v) => setState(() {
+                      category = v;
+                      selectedCleanupPaths.clear();
+                    })),
             FilledButton.icon(
-              onPressed:
-                  selected.isEmpty ? null : () => _confirmCleanup(selected),
-              icon: const Icon(Icons.preview),
-              label: Text(
-                'Review ${selected.length} · ${formatBytes(estimate)}',
-              ),
-            ),
-          ],
-        ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 8),
+                onPressed: locked || preview.items.isEmpty
+                    ? null
+                    : () => _confirmCleanup(preview.items),
+                icon: const Icon(Icons.preview),
+                label: Text(
+                    'Review ${preview.items.length} · ${formatBytes(preview.bytes)}'))
+          ]),
+      Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
           child: Text(
-            'GREEN items are candidates only. Selecting a file does not authorize action; the complete preview and confirmation are required. Operation moves individual files into local quarantine, never permanent deletion.',
-            style: TextStyle(color: Colors.white54),
-          ),
-        ),
-        Expanded(
-          child: ListView(
-            children: [
-              for (final f in green)
-                CheckboxListTile(
-                  value: selectedCleanupPaths.contains(f.path),
-                  onChanged: (v) => setState(
-                    () => v == true
-                        ? selectedCleanupPaths.add(f.path)
-                        : selectedCleanupPaths.remove(f.path),
-                  ),
-                  title: Text(
-                    f.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    '${f.path}\n${formatBytes(f.size)} · ${f.category}\n${f.reason}',
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  secondary: _safetyIcon(f.safety),
-                ),
-              if (yellow.isNotEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text(
-                    'MANUAL REVIEW ONLY',
-                    style: TextStyle(
-                      color: Colors.amber,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              for (final f in yellow) _fileTile(f),
-            ],
-          ),
-        ),
-      ],
-    );
+              '${green.length} candidates · ${review.length} review only. Quarantine keeps a local copy. Space is reclaimed only after separate permanent removal.',
+              style: const TextStyle(color: Colors.white70))),
+      Expanded(
+          child: green.isEmpty && review.isEmpty
+              ? const Center(
+                  child:
+                      Text('No eligible or review items found in this scan.'))
+              : ListView.builder(
+                  itemCount: green.length + review.length,
+                  itemBuilder: (c, i) {
+                    if (i >= green.length)
+                      return _fileTile(review[i - green.length]);
+                    final f = green[i];
+                    return Card(
+                        child: CheckboxListTile(
+                            value: selectedCleanupPaths.contains(f.path),
+                            onChanged: locked
+                                ? null
+                                : (v) => setState(() => v == true
+                                    ? selectedCleanupPaths.add(f.path)
+                                    : selectedCleanupPaths.remove(f.path)),
+                            title: Text('${f.name} · ${formatBytes(f.size)}'),
+                            subtitle:
+                                Text('${f.category} · ${f.path}\n${f.reason}'),
+                            secondary: _safetyIcon(f.safety)));
+                  }))
+    ]);
   }
 
   Future<void> _confirmCleanup(List<FoundFile> items) async {
@@ -907,28 +1002,41 @@ class _AppState extends State<CleanSweepApp> {
         ],
       ),
     );
-    if (approved != true || root == null) return;
-    setState(() => busy = true);
+    if (approved != true || root == null || locked) return;
+    setState(() {
+      busy = true;
+      cancelled = false;
+    });
     try {
       final db = await SafeOperations.openDatabase();
       try {
-        final ops = SafeOperations(db, root!);
+        var moved = 0;
         final succeeded = <String>{};
         final failures = <String>[];
         for (final item in items) {
+          if (cancelled) break;
+          if (mounted)
+            setState(() => status =
+                'Moving ${succeeded.length + failures.length + 1} of ${items.length}…');
+          final ops =
+              SafeOperations(db, item is CleanupFinding ? item.scope : root!);
           try {
             await ops.quarantine([item], confirmed: true);
+            moved += item.size;
             succeeded.add(item.path);
           } catch (e) {
             failures.add('${item.path}: $e');
+            await ops.logFailure(item.path, 'quarantine', e);
           }
         }
         if (mounted)
           setState(() {
             scan!.files.removeWhere((f) => succeeded.contains(f.path));
+            duplicateGroups = [];
+            category = null;
             selectedCleanupPaths.clear();
             status =
-                '${succeeded.length} quarantined · ${failures.length} failed or skipped';
+                '${succeeded.length} quarantined (${formatBytes(moved)}) · ${failures.length} failed · ${items.length - succeeded.length - failures.length} skipped';
           });
         if (failures.isNotEmpty && mounted)
           await showDialog<void>(
@@ -982,13 +1090,13 @@ class _AppState extends State<CleanSweepApp> {
                     ),
                   ),
                   OutlinedButton.icon(
-                    onPressed: _addProtectedFile,
+                    onPressed: () => _attempt(_addProtectedFile),
                     icon: const Icon(Icons.insert_drive_file),
                     label: const Text('Protect file'),
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(
-                    onPressed: _addProtectedFolder,
+                    onPressed: () => _attempt(_addProtectedFolder),
                     icon: const Icon(Icons.folder),
                     label: const Text('Protect folder'),
                   ),
@@ -1035,8 +1143,8 @@ class _AppState extends State<CleanSweepApp> {
                           trailing: IconButton(
                             tooltip: 'Remove manual rule',
                             icon: const Icon(Icons.remove_circle_outline),
-                            onPressed: () =>
-                                _removeProtection(row['path'] as String),
+                            onPressed: () => _attempt(
+                                () => _removeProtection(row['path'] as String)),
                           ),
                         ),
                       ),
@@ -1094,7 +1202,7 @@ class _AppState extends State<CleanSweepApp> {
     final normalized = p.normalize(p.absolute(path));
     for (final rule in manualProtectionRules) {
       final protected = rule['path'] as String;
-      if (normalized == protected ||
+      if (p.equals(normalized, protected) ||
           (rule['is_directory'] == 1 && p.isWithin(protected, normalized)))
         return true;
     }
@@ -1113,9 +1221,12 @@ class _AppState extends State<CleanSweepApp> {
   }
 
   Future<void> _addProtectedFolder() async {
-    final path = await FilePicker.platform.getDirectoryPath(
-      dialogTitle: 'Select a folder to protect',
-    );
+    final path = discovery != null
+        ? "Windows · ${discovery.name}"
+        : drive ??
+            await FilePicker.platform.getDirectoryPath(
+              dialogTitle: 'Select a folder to protect',
+            );
     if (path == null) return;
     await _protect(path, true);
   }
@@ -1212,11 +1323,20 @@ class _AppState extends State<CleanSweepApp> {
                     ),
                     isThreeLine: true,
                     trailing: row['state'] == 'quarantined'
-                        ? FilledButton(
-                            onPressed: () => _restore(row),
-                            child: const Text('Restore'),
-                          )
-                        : const Text('Review needed'),
+                        ? Wrap(children: [
+                            IconButton(
+                                tooltip: 'Restore',
+                                onPressed:
+                                    locked ? null : () => _manage(row, false),
+                                icon: const Icon(Icons.restore)),
+                            IconButton(
+                                tooltip: 'Permanently remove',
+                                onPressed:
+                                    locked ? null : () => _manage(row, true),
+                                icon: const Icon(Icons.delete_forever_outlined,
+                                    color: Colors.redAccent))
+                          ])
+                        : null,
                   ),
                 ),
             ],
@@ -1274,61 +1394,229 @@ class _AppState extends State<CleanSweepApp> {
     }
   }
 
-  Future<void> _restore(Map<String, Object?> row) async {
-    final id = (row['id'] as num).toInt();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Restore file?'),
-        content: Text(
-          'Restore to original location? Existing files are never overwritten.\n\n${row['original']}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Restore'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
+  Future<void> _attempt(Future<void> Function() task) async {
+    try {
+      await task();
+    } catch (e) {
+      if (mounted) setState(() => status = 'Operation not completed: $e');
+    }
+  }
+
+  Future<void> _manage(Map<String, Object?> row, bool remove) async {
+    final id = row['id'] as int;
+    final original = row['original'] as String;
+    final action = remove ? 'Permanently remove' : 'Restore';
+    final yes = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: Text('$action file?'),
+                scrollable: true,
+                content: Text(
+                    '$original\n${formatBytes(row['bytes'] as int)}\n\n${remove ? "This destroys the quarantine copy without using the Recycle Bin. You cannot undo this action." : "Restore to the original location. Existing files will not be replaced."}'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('Cancel')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: Text(action))
+                ]));
+    if (yes != true || locked || !mounted) return;
+    setState(() => operation = true);
+    await _attempt(() async {
+      final db = await SafeOperations.openDatabase();
+      final ops = SafeOperations(db, p.dirname(original));
+      try {
+        if (remove) {
+          await ops.permanentlyRemove(id, confirmed: true);
+        } else {
+          await ops.restore(id);
+        }
+        if (mounted)
+          setState(() => status = remove
+              ? 'Removed ${formatBytes(row['bytes'] as int)} from quarantine'
+              : 'File restored and verified');
+      } catch (e) {
+        await ops.logFailure(original, action, e);
+        rethrow;
+      } finally {
+        await db.close();
+      }
+    });
+    if (mounted) {
+      setState(() => operation = false);
+      refreshStorageOverview();
+    }
+  }
+
+  Future<List<Map<String, Object?>>> _rows(String table, {int? scanId}) async {
     final db = await SafeOperations.openDatabase();
     try {
-      await SafeOperations(
-        db,
-        root ?? p.dirname(row['original'] as String),
-      ).restore(id);
-      if (mounted)
-        setState(() => status = 'File restored and integrity verified');
-    } catch (e) {
-      if (mounted)
-        await showDialog<void>(
-          context: context,
-          builder: (c) => AlertDialog(
-            title: const Text('Restore not completed'),
-            content: Text('$e'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(c),
-                child: const Text('Close'),
-              ),
-            ],
-          ),
-        );
+      return await db.query(table,
+          where: scanId == null ? null : 'scan_id=?',
+          whereArgs: scanId == null ? null : [scanId],
+          orderBy: table == 'cleanup_history' ? 'id DESC' : null,
+          limit: 1000);
     } finally {
       await db.close();
     }
-    if (mounted) setState(() => {});
   }
 
-  Widget _settings() => _info(
-        'Privacy & settings',
-        'All scanning runs locally. Scan summaries are stored in a local SQLite database when the platform driver is available. Scan only folders you choose; system permissions determine access. No telemetry or cloud synchronization is configured.',
-      );
+  Future<void> _readPreferences() => _attempt(() async {
+        final prefs = await _rows('preferences');
+        if (mounted)
+          setState(() {
+            for (final pref in prefs) {
+              if (pref['name'] == 'snapshots') snapshots = pref['value'] == 1;
+              if (pref['name'] == 'large' &&
+                  [50, 100, 500, 1024].contains(pref['value']))
+                threshold = pref['value'] as int;
+            }
+          });
+      });
+  Future<void> _pref(String key, int value) => _attempt(() async {
+        final db = await SafeOperations.openDatabase();
+        try {
+          await db.insert('preferences', {'name': key, 'value': value},
+              conflictAlgorithm: ConflictAlgorithm.replace);
+        } finally {
+          await db.close();
+        }
+        await _readPreferences();
+      });
+  Widget _settings() => ListView(children: [
+        Card(
+            child: SwitchListTile(
+                title: const Text('Remember previous results'),
+                subtitle: const Text(
+                    'Save file paths and metadata for up to 1,000 largest files per scan. Summaries are always saved locally.'),
+                value: snapshots,
+                onChanged: (v) => _pref('snapshots', v ? 1 : 0))),
+        Card(
+            child: ListTile(
+                title: const Text('Large file threshold'),
+                trailing: DropdownButton<int>(
+                    value: threshold,
+                    items: [
+                      for (final size in [50, 100, 500, 1024])
+                        DropdownMenuItem(value: size, child: Text('$size MiB'))
+                    ],
+                    onChanged: (v) {
+                      if (v != null) _pref('large', v);
+                    }))),
+        Wrap(children: [
+          for (final i in [5, 6, 8, 9, 15])
+            TextButton(
+                onPressed: () => setState(() => page = i),
+                child: Text(names[i]))
+        ]),
+        _info('CleanSweep 1.0.0 · ${Platform.operatingSystem}',
+            'Local SQLite storage · No telemetry, uploads or scheduled deletion. Only select caches you recognize. Quarantine is not a backup. Access is limited by your current account. Review protected paths and activity regularly.')
+      ]);
+
+  Widget _tools() => Card(
+      child: Padding(
+          padding: const EdgeInsets.all(20),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Windows cleanup',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 10, runSpacing: 10, children: [
+              for (final i in [13, 11, 4, 12, 14])
+                OutlinedButton.icon(
+                    onPressed: locked ? null : () => setState(() => page = i),
+                    icon: Icon(icons[i]),
+                    label: Text(names[i]))
+            ])
+          ])));
+  Widget _developmentFiles() {
+    final files =
+        scan!.files.where((f) => f.category == 'Development').toList();
+    return ListView.builder(
+        itemCount: files.length, itemBuilder: (c, i) => _fileTile(files[i]));
+  }
+
+  Future<void> _shell(String location) => _attempt(() async {
+        await Process.start(windowsTool('explorer.exe'), [location],
+            mode: ProcessStartMode.detached);
+      });
+  Widget _bin() =>
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text(
+            'Review only. Windows manages deletion and restoration. Check personal files in Explorer before deciding.'),
+        Wrap(children: [
+          TextButton.icon(
+              onPressed: () => _shell('shell:RecycleBinFolder'),
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Open Recycle Bin')),
+          IconButton(
+              onPressed: () => setState(() {}),
+              tooltip: 'Refresh',
+              icon: const Icon(Icons.refresh))
+        ]),
+        Expanded(child: _records('Recycle Bin', recycleInventory()))
+      ]);
+  void _showIssues() {
+    final issues = scan!.issues;
+    showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: const Text('Skipped during scan'),
+                content: SizedBox(
+                    width: 560,
+                    height: 400,
+                    child: ListView.builder(
+                        itemCount: issues.length,
+                        itemBuilder: (c, i) => ListTile(
+                            title: Text(issues[i].path),
+                            subtitle: Text(issues[i].message)))),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('Close'))
+                ]));
+  }
+
+  void _snapshot(int id) => showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+              title: const Text('Saved results · read only'),
+              content: SizedBox(
+                  width: 660,
+                  height: 440,
+                  child: _records('Snapshot', _rows('snapshots', scanId: id))),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(c),
+                    child: const Text('Close'))
+              ]));
+  Widget _records(String title, Future<List<Map<String, Object?>>> rows) =>
+      FutureBuilder<List<Map<String, Object?>>>(
+          future: rows,
+          builder: (c, snap) {
+            if (snap.hasError) return _info(title, '${snap.error}');
+            final data = snap.data;
+            if (data == null)
+              return const Center(child: CircularProgressIndicator());
+            if (data.isEmpty)
+              return Center(
+                  child: Text(title == 'Snapshot'
+                      ? 'No saved details. Enable previous results in Settings for future scans.'
+                      : 'No entries.'));
+            return ListView.builder(
+                itemCount: data.length,
+                itemBuilder: (c, i) {
+                  final row = data[i];
+                  final bytes = row['bytes'] ?? row['size'];
+                  return Card(
+                      child: ListTile(
+                          title: Text('${row['path'] ?? row['name']}'),
+                          subtitle: Text(row.containsKey('action')
+                              ? '${row['at']} · ${row['action']} → ${row['result']}'
+                              : '${bytes is int ? formatBytes(bytes) : "Size unknown"} · ${row['category'] ?? row['folder'] ?? ""} ${row['safety'] ?? ""} ${row['modified'] ?? ""}')));
+                });
+          });
   Widget _info(String title, String text) => Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600),
@@ -1366,7 +1654,7 @@ class _AppState extends State<CleanSweepApp> {
         ),
       );
   Widget _duplicates() {
-    final candidates = duplicateGroups.expand((g) => g).toList();
+    final candidates = duplicateGroups;
     return Column(
       children: [
         Padding(
@@ -1382,7 +1670,11 @@ class _AppState extends State<CleanSweepApp> {
                 onPressed: busy
                     ? null
                     : () async {
-                        setState(() => busy = true);
+                        setState(() {
+                          busy = true;
+                          cancelled = false;
+                          duplicateGroups = [];
+                        });
                         try {
                           final groups = await findDuplicates(
                             scan!.files,
@@ -1392,13 +1684,16 @@ class _AppState extends State<CleanSweepApp> {
                             setState(() {
                               duplicateGroups = groups;
                               busy = false;
-                              status = 'Duplicate verification complete';
+                              status =
+                                  '${groups.length} verified groups · ${groups.fold<int>(0, (n, g) => n + g.length)} files';
                             });
                         } catch (e) {
                           if (mounted)
                             setState(() {
                               busy = false;
-                              status = 'Duplicate verification failed: $e';
+                              status = e is ScanCancelled
+                                  ? 'Verification cancelled'
+                                  : 'Duplicate verification failed: $e';
                             });
                         }
                       },
@@ -1415,7 +1710,18 @@ class _AppState extends State<CleanSweepApp> {
                     'No verified duplicate groups yet. Select Verify duplicates.',
                   ),
                 )
-              : ListView(children: candidates.map(_fileTile).toList()),
+              : ListView.builder(
+                  itemCount: candidates.length,
+                  itemBuilder: (c, i) {
+                    final group = candidates[i];
+                    return Card(
+                        child: ExpansionTile(
+                            title: Text(
+                                'Group ${i + 1} · ${group.length} identical files · ${formatBytes(group.first.size)} each'),
+                            subtitle: Text(
+                                'Up to ${formatBytes((group.length - 1) * group.first.size)} repeated · select a row to protect it'),
+                            children: group.map(_fileTile).toList()));
+                  }),
         ),
       ],
     );
@@ -1442,7 +1748,8 @@ class _AppState extends State<CleanSweepApp> {
                     ),
                   ),
                   TextButton.icon(
-                    onPressed: rows.isEmpty ? null : _clearScanHistory,
+                    onPressed:
+                        rows.isEmpty ? null : () => _attempt(_clearScanHistory),
                     icon: const Icon(Icons.delete_sweep),
                     label: const Text('Clear history'),
                   ),
@@ -1457,6 +1764,7 @@ class _AppState extends State<CleanSweepApp> {
                           for (final row in rows)
                             Card(
                               child: ListTile(
+                                onTap: () => _snapshot(row['id'] as int),
                                 leading: Icon(
                                   row['status'] == 'cancelled'
                                       ? Icons.pause_circle_outline
@@ -1495,7 +1803,7 @@ class _AppState extends State<CleanSweepApp> {
       builder: (c) => AlertDialog(
         title: const Text('Clear scan history?'),
         content: const Text(
-          'This removes local scan summaries only. Scanned files are not changed.',
+          'Remove local summaries and saved results? Files and activity logs are not changed.',
         ),
         actions: [
           TextButton(

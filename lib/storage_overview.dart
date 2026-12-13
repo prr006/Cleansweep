@@ -1,3 +1,4 @@
+import 'file_guard.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -151,7 +152,8 @@ class PlatformStorageInformationSource implements StorageInformationSource {
     const script =
         r'''$ErrorActionPreference='Stop'; Get-Volume | Where-Object { $_.DriveLetter -or $_.Path } | Select-Object @{n='name';e={if ($_.FileSystemLabel) {$_.FileSystemLabel} elseif ($_.DriveLetter) {"$($_.DriveLetter):"} else {$_.Path}}}, @{n='identifier';e={if ($_.DriveLetter) {"$($_.DriveLetter):"} else {$_.Path}}}, @{n='totalBytes';e={$_.Size}}, @{n='availableBytes';e={$_.SizeRemaining}}, @{n='fileSystem';e={$_.FileSystemType}} | ConvertTo-Json -Compress''';
     try {
-      final result = await _runProcess('powershell.exe', [
+      final result = await _runProcess(
+          windowsTool(r'System32\WindowsPowerShell\v1.0\powershell.exe'), [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
