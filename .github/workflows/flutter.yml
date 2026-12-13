@@ -108,18 +108,19 @@ jobs:
           Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue | Format-List
           Get-ChildItem Env: | Where-Object Name -Match '^(VS|VisualStudio|CMAKE|WindowsSDK)' | Sort-Object Name | Format-Table -AutoSize
           $vsJson = if (Test-Path $vswhere) { & $vswhere -all -products '*' -format json | ConvertFrom-Json }
-          foreach ($vs in $vsJson) { Write-Output "::error title=VS_INSTALL::$($vs.installationVersion) $($vs.displayName) $($vs.installationPath)" }
+          foreach ($vs in $vsJson) { Write-Output "::notice title=VS_INSTALL::$($vs.installationVersion) $($vs.displayName) $($vs.installationPath)" }
           $cmakeInfo = cmake --version | Select-Object -First 1
-          Write-Output "::error title=WINDOWS_CMAKE_VERSION::$cmakeInfo"
+          Write-Output "::notice title=WINDOWS_CMAKE_VERSION::$cmakeInfo"
           $sdk = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue
-          Write-Output "::error title=WINDOWS_SDK_ROOT::$($sdk.KitsRoot10)"
+          Write-Output "::notice title=WINDOWS_SDK_ROOT::$($sdk.KitsRoot10)"
       - uses: actions/checkout@v5
-      - name: Install Flutter 3.35.7 (cache disabled for isolation)
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.35.7'
-          cache: false
+      - name: Install Flutter 3.35.7 from the release tag
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP 'flutter'
+          git clone --depth 1 --branch 3.35.7 https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $sdk 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Flutter version and doctor
         shell: pwsh
         run: |
@@ -148,7 +149,14 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
       - name: Windows file guard integration (disposable files)
-        run: flutter test test/file_guard_test.dart
+        shell: pwsh
+        run: |
+          flutter test test/file_guard_test.dart --reporter expanded *> guard.log
+          $result = $LASTEXITCODE
+          Get-Content guard.log | ForEach-Object {
+            if ($result -ne 0) { Write-Output "::error title=GUARD_TEST::$_" }
+          }
+          exit $result
       - name: Build Windows verbose
         shell: pwsh
         run: |
@@ -164,7 +172,7 @@ jobs:
         run: |
           if (Test-Path windows-build-verbose.log) {
             $matches = Select-String windows-build-verbose.log -Pattern 'cmake.exe|cmake -|Visual Studio [0-9]+|CMAKE_GENERATOR|CMakeCache.txt' | Select-Object -First 30
-            foreach ($m in $matches) { Write-Output "::error title=WINDOWS_CMAKE_TRACE::$($m.Line)" }
+            foreach ($m in $matches) { Write-Output "::notice title=WINDOWS_CMAKE_TRACE::$($m.Line)" }
             if ((Test-Path windows-build-exit-code.txt) -and (Get-Content windows-build-exit-code.txt) -ne '0') {
               $failures = Select-String windows-build-verbose.log -Pattern 'error|failed|exception|could not|not found|MSB[0-9]+' | Select-Object -First 30
               foreach ($m in $failures) { Write-Output "::error title=WINDOWS_BUILD_DIAGNOSTIC::$($m.Line)" }

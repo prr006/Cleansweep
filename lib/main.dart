@@ -7,6 +7,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core.dart';
 import 'cleanup_discovery.dart';
 import 'file_guard.dart';
+import 'windows_apps.dart';
 import 'safe_operations.dart';
 import 'storage_overview.dart';
 
@@ -177,7 +178,17 @@ class _AppState extends State<_Workspace> {
             cancelled: () => cancelled, onProgress: progress);
       } else {
         found = ScanResult();
+        WindowsApps? inventory;
+        if (discovery != Area.temporary) {
+          try {
+            inventory = await WindowsApps.load();
+          } catch (e) {
+            found.issues
+                .add(ScanIssue('Installed application lookup', e.toString()));
+          }
+        }
         found.files.addAll(await CleanupDiscovery().discover(
+            installations: inventory,
             area: discovery,
             cancelled: () => cancelled,
             onProgress: progress,
@@ -255,20 +266,23 @@ class _AppState extends State<_Workspace> {
             ),
             ...List.generate(
               names.length,
-              (i) => Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: ListTile(
-                  dense: true,
-                  selected: page == i,
-                  selectedTileColor: const Color(0xff20332f),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  leading: Icon(icons[i], size: 20),
-                  title: Text(names[i], style: const TextStyle(fontSize: 13)),
-                  onTap: locked ? null : () => setState(() => page = i),
-                ),
-              ),
+              (i) => !Platform.isWindows && i >= 11 && i <= 14
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: ListTile(
+                        dense: true,
+                        selected: page == i,
+                        selectedTileColor: const Color(0xff20332f),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        leading: Icon(icons[i], size: 20),
+                        title: Text(names[i],
+                            style: const TextStyle(fontSize: 13)),
+                        onTap: locked ? null : () => setState(() => page = i),
+                      ),
+                    ),
             ),
             const Padding(
               padding: EdgeInsets.all(12),
@@ -913,6 +927,10 @@ class _AppState extends State<_Workspace> {
                       category = v;
                       selectedCleanupPaths.clear();
                     })),
+            if (scan!.errors > 0)
+              TextButton(
+                  onPressed: _showIssues,
+                  child: Text('${scan!.errors} issues')),
             FilledButton.icon(
                 onPressed: locked || preview.items.isEmpty
                     ? null
@@ -1221,12 +1239,9 @@ class _AppState extends State<_Workspace> {
   }
 
   Future<void> _addProtectedFolder() async {
-    final path = discovery != null
-        ? "Windows · ${discovery.name}"
-        : drive ??
-            await FilePicker.platform.getDirectoryPath(
-              dialogTitle: 'Select a folder to protect',
-            );
+    final path = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: 'Select a folder to protect',
+    );
     if (path == null) return;
     await _protect(path, true);
   }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'core.dart';
 import 'file_guard.dart';
+import 'windows_apps.dart';
 
 enum Area { temporary, browser, development, gaming }
 
@@ -94,6 +95,7 @@ class CleanupDiscovery {
   Future<List<CleanupFinding>> discover(
       {bool windowsOnly = true,
       Area? area,
+      WindowsApps? installations,
       bool Function()? cancelled,
       void Function(int)? onProgress,
       void Function(ScanIssue)? onIssue}) async {
@@ -105,6 +107,7 @@ class CleanupDiscovery {
     final roaming = env['APPDATA'] ?? p.join(home, 'AppData', 'Roaming');
     final win = env['SystemRoot'];
     final programs = env['PROGRAMFILES(X86)'];
+    final steam = env['STEAM_PATH'] ?? installations?.steam;
     const dev = Area.development, game = Area.gaming, temp = Area.temporary;
     final roots = <_CacheRoot>[
       if (win != null)
@@ -163,11 +166,11 @@ class CleanupDiscovery {
           r'^_cacache/content-v2/sha512/[a-f0-9]{2}/[a-f0-9]{2}/[a-f0-9]{124}$'),
       _CacheRoot(dev, 'VS Code cache', p.join(roaming, 'Code', 'Cache'),
           'Visual Studio Code', 'Code.exe', _chromium),
-      if (programs != null || env['STEAM_PATH'] != null)
+      if (programs != null || steam != null)
         _CacheRoot(
             game,
             'Steam shader cache',
-            p.join(env['STEAM_PATH'] ?? p.join(programs!, 'Steam'), 'steamapps',
+            p.join(steam ?? p.join(programs!, 'Steam'), 'steamapps',
                 'shadercache'),
             'Steam',
             'steam.exe|steamwebhelper.exe',
@@ -247,6 +250,8 @@ class CleanupDiscovery {
       try {
         if (!await Directory(root.path).exists()) continue;
         await checkComponents(root.path);
+        final leftover =
+            installations?.possibleLeftover(root.application) ?? false;
         final running = owners[root.process] ??= await _busy(root, _probe);
         final pending = [Directory(root.path)];
         while (pending.isNotEmpty && !stop()) {
@@ -266,19 +271,22 @@ class CleanupDiscovery {
                 final stat = await entity.stat();
                 if (stat.type != FileSystemEntityType.file)
                   throw FileSystemException('File unavailable', entity.path);
-                final ok =
-                    !running && _eligible(root, entity.path, stat.modified);
+                final ok = !leftover &&
+                    !running &&
+                    _eligible(root, entity.path, stat.modified);
                 findings.add(CleanupFinding._(
                     root,
                     _probe,
                     entity,
                     stat,
                     ok ? Safety.green : Safety.yellow,
-                    running
-                        ? '${root.application} running or unknown. CleanSweep will not terminate processes.'
-                        : ok
-                            ? 'Recognized ${root.label} entry. Review before moving; cache data may need downloading again.'
-                            : 'Review only: protected, recent or not a recognized disposable entry.'));
+                    leftover
+                        ? 'Possible leftover · no matching installation record. Review only; portable or unregistered applications may still use this data.'
+                        : running
+                            ? '${root.application} running or unknown. CleanSweep will not terminate processes.'
+                            : ok
+                                ? 'Recognized ${root.label} entry. Review before moving; cache data may need downloading again.'
+                                : 'Review only: protected, recent or not a recognized disposable entry.'));
                 if (findings.length % 100 == 0)
                   onProgress?.call(findings.length);
               } on FileSystemException catch (e) {

@@ -359,7 +359,32 @@ class SafeOperations {
       throw StateError('The path is on the user-protected list.');
     if (_isSameOrWithin(await _quarantineDirectory(), path))
       throw StateError('Managed file');
-    await checkComponents(item.path);
+    try {
+      await checkComponents(item.path);
+    } on FileSystemException catch (e) {
+      throw StateError('Unsafe source path: $e');
+    }
+    // Never treat temporary-looking project outputs as general-purpose junk.
+    if (item is! CleanupFinding) {
+      var dir = p.dirname(path);
+      while (p.dirname(dir) != dir) {
+        for (final marker in [
+          '.git',
+          'pubspec.yaml',
+          'package.json',
+          'pyproject.toml',
+          'build.gradle',
+          'Cargo.toml',
+          'CMakeLists.txt'
+        ]) {
+          if (await FileSystemEntity.type(p.join(dir, marker),
+                  followLinks: false) !=
+              FileSystemEntityType.notFound)
+            throw StateError('Inside a development project: $dir');
+        }
+        dir = p.dirname(dir);
+      }
+    }
     if (item is CleanupFinding) {
       if (!p.equals(item.scope, selectedRoot))
         throw StateError('Cache scope mismatch');
@@ -561,6 +586,12 @@ class SafeOperations {
         'Quarantined file failed integrity verification; it was not removed.',
       );
     final original = row['original'] as String;
+    final safety = SafetyEngine.classify(
+        original, DateTime.parse(row['modified'] as String),
+        dedicatedCache: true);
+    if (safety == Safety.red || safety == Safety.yellow)
+      throw StateError(
+          'Current safety rules protect this original; restore instead.');
     await _guardRemoval(original, stored.path);
     if (await FileSystemEntity.type(original, followLinks: false) !=
         FileSystemEntityType.notFound)

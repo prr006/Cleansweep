@@ -96,6 +96,10 @@ Future<void> removeVerified(
           Pointer<Void>)>('ReadFile');
   final info = _kernel.lookupFunction<Int32 Function(IntPtr, Pointer<Uint32>),
       int Function(int, Pointer<Uint32>)>('GetFileInformationByHandle');
+  final streamInfo = _kernel.lookupFunction<
+      Int32 Function(IntPtr, Int32, Pointer<Uint8>, Uint32),
+      int Function(
+          int, int, Pointer<Uint8>, int)>('GetFileInformationByHandleEx');
   final disposition = _kernel.lookupFunction<
       Int32 Function(IntPtr, Int32, Pointer<Uint8>, Uint32),
       int Function(
@@ -112,6 +116,11 @@ Future<void> removeVerified(
     // BY_HANDLE_FILE_INFORMATION: attributes and nNumberOfLinks
     if (info(handle, words) == 0 || words[0] & 0x414 != 0 || words[10] != 1)
       throw StateError('Cannot verify a single regular, non-system file');
+    // FileStreamInfo: reject multiple streams (including Zone.Identifier)
+    // and unsupported filesystems. SHA-256 covers the unnamed stream only.
+    if (streamInfo(handle, 7, data, chunk) == 0 ||
+        data.cast<Uint32>().value != 0)
+      throw StateError('Cannot verify single-stream file; retained');
     Stream<List<int>> contents() async* {
       while (true) {
         if (read(handle, data, chunk, words, nullptr) == 0)
@@ -125,8 +134,8 @@ Future<void> removeVerified(
     if ((await sha256.bind(contents()).first).toString() != expected)
       throw StateError('File changed; retained');
     await validate();
-    data.value = 1;
-    if (disposition(handle, 4, data, 1) == 0)
+    data.cast<Uint32>().value = 1;
+    if (disposition(handle, 4, data, 4) == 0)
       throw FileSystemException('Windows refused file disposition', file.path);
   } finally {
     close(handle);
